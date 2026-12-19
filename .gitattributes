@@ -1,0 +1,3 @@
+# Keep every file byte for byte (CRLF, BOM), so the digest of the pack is the same in the repository,
+# in a clone and in an install.
+* -text

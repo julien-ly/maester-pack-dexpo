@@ -1,0 +1,126 @@
+{
+  "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
+  "Summary": "Technical evidence of what is already open inside a tenant before Microsoft 365 Copilot is deployed: what Microsoft Search returns to an ordinary employee, and why. It does not predict what Copilot answers. Free community pack, MIT license, not made by Microsoft.",
+  "Prerequisites": [
+    {
+      "Text": "Maester 3.0 or later, on PowerShell 7.4 or later.",
+      "Command": "Install-Module Maester -Scope CurrentUser"
+    },
+    {
+      "Text": "The witness, for MP.DEXPO.1001: a test account that looks like a new hire, with the same license and the same dynamic groups as everyone, and no Microsoft Entra role.",
+      "Url": "https://github.com/julien-ly/maester-pack-dexpo#choose-the-witness"
+    },
+    {
+      "Text": "An application for the witness, with one delegated permission, Sites.Search.All of SharePoint Online, consented for that account only. Delete it after the audit.",
+      "Url": "https://github.com/julien-ly/maester-pack-dexpo#prepare-the-application"
+    },
+    {
+      "Text": "The SharePoint Online module of Microsoft, for MP.DEXPO.1002 and for the reasons in MP.DEXPO.1001. Maester does not install or check it.",
+      "Command": "Install-Module Microsoft.Online.SharePoint.PowerShell -Scope CurrentUser"
+    },
+    {
+      "Text": "For that module: the Global Reader role, enough on one lab tenant to list the sites and their details, or SharePoint Administrator, which Microsoft documents for Get-SPOSite. Neither administers the sites: SharePoint returns the permissions of a site only to its administrators.",
+      "Url": "https://github.com/julien-ly/maester-pack-dexpo#why-most-sites-stay-unread"
+    },
+    {
+      "Text": "The Exchange Online PowerShell module, for MP.DEXPO.1005 to 1007.",
+      "Command": "Install-Module ExchangeOnlineManagement -Scope CurrentUser"
+    },
+    {
+      "Text": "For MP.DEXPO.1008 only, and only if your tenant already has the application that Maester uses for SharePoint Online: PnP.PowerShell. Do not register an application for this test alone: its page says how to read the setting manually.",
+      "Command": "Install-Module PnP.PowerShell -Scope CurrentUser",
+      "Url": "https://maester.dev/docs/connect-maester#connect-to-sharepoint-online-optional"
+    }
+  ],
+  "Connect": {
+    "Steps": [
+      {
+        "Text": "In a new console, connect every service with one command, all to the same tenant. Your browser opens for the SharePoint account, then for the witness.",
+        "Command": "Connect-Maester -Service Graph, ExchangeOnline, SecurityCompliance, DEXPO.SharePointAdmin, DEXPO.Witness -ServiceSetting @{ 'DEXPO.SharePointAdmin' = @{ AdminUrl = 'https://contoso-admin.sharepoint.com' }; 'DEXPO.Witness' = @{ UserPrincipalName = 'new.hire@contoso.com'; ClientId = '<application ID>' } }",
+        "Url": "https://github.com/julien-ly/maester-pack-dexpo#run"
+      },
+      {
+        "Text": "With MP.DEXPO.1008, use this command instead. -SharePointClientId is the application that Maester uses for SharePoint Online, not the witness's application.",
+        "Command": "Connect-Maester -Service Graph, ExchangeOnline, SecurityCompliance, SharePointOnline, DEXPO.SharePointAdmin, DEXPO.Witness -SharePointClientId '<client ID>' -SharePointAdminUrl 'https://contoso-admin.sharepoint.com' -ServiceSetting @{ 'DEXPO.SharePointAdmin' = @{ AdminUrl = 'https://contoso-admin.sharepoint.com' }; 'DEXPO.Witness' = @{ UserPrincipalName = 'new.hire@contoso.com'; ClientId = '<application ID>' } }",
+        "Url": "https://maester.dev/docs/connect-maester#connect-to-sharepoint-online-optional"
+      }
+    ],
+    "Notes": [
+      "The pack only reads. It declares no change to the tenant. The expected sign-in asks for no new consent; cancel any consent request you did not expect.",
+      "A full run requires Microsoft Graph. With -SkipGraphConnect, Maester skips the initial connection check. Tests that require Graph are skipped if Graph is not connected. Each other connection is optional: a test whose connection is missing is skipped, and the others run.",
+      "When the browser opens for the witness, copy the address into a private window, so that your own session stays out of it. The witness always has to sign in again: no open session is reused.",
+      "The pack refuses a guest, the account that runs the audit, an account that holds or can activate an Entra role, and one without a SharePoint license. When its direct eligibility or the groups it can activate (PrivilegedEligibilitySchedule.Read.AzureADGroup) cannot be read, a note says so. A group that can hold a role counts, with a role or not.",
+      "Connect everything at once: PnP.PowerShell does not load any more once the SharePoint Online module of Microsoft is in the console. Maester loads its own modules first.",
+      "Microsoft 365 for government and the cloud operated by 21Vianet are not supported."
+    ]
+  },
+  "Run": {
+    "Commands": [
+      {
+        "Text": "The pack alone, from a folder of its own",
+        "Command": "Invoke-Maester -Pack DEXPO -SkipBuiltIn"
+      },
+      {
+        "Text": "Then disconnect the services opened for this run, the witness included",
+        "Command": "Disconnect-Maester"
+      }
+    ],
+    "Options": [
+      {
+        "Name": "Dexpo.WholeCompanyPercent",
+        "Default": "50",
+        "Text": "The share of the active members, in percent, from which a group is reported as large, from 1 to 100. MP.DEXPO.1001 to 1003 read it."
+      },
+      {
+        "Name": "Dexpo.MaximumSites",
+        "Default": "200",
+        "Text": "How many sites have their permissions read in one run, from 1 to 10000. A refused site does not count. MP.DEXPO.1001 and 1002 read it. The sites you administer for sure come first in the reads, not in the tables. 200 sites take about 2 minutes at the speed observed in a small lab."
+      },
+      {
+        "Name": "Dexpo.MaximumSiteAttempts",
+        "Default": "2000",
+        "Text": "How many sites SharePoint is asked for their permissions in one run, the refused ones included, from 1 to 100000. MP.DEXPO.1001 and 1002 read it. The result says when it is reached. When SharePoint asks to slow down, the pack waits, then stops."
+      },
+      {
+        "Name": "Dexpo.StaleDays",
+        "Default": "180",
+        "Text": "The number of days without a change before a site is considered stale, from 1 to 3650. MP.DEXPO.1001 and 1002 read it."
+      },
+      {
+        "Name": "ApprovedGroups",
+        "Default": "none",
+        "Text": "Parameter of the Maester check CIS.M365.1.2.1, which MP.DEXPO.1004 runs: the groups that are public on purpose. It goes in TestSettings and needs Maester 3.1.0 or later. On 3.0.0, do not declare it: Maester rejects a parameter that the check does not have, and the test ends in Error."
+      }
+    ],
+    "Notes": [
+      "A result is technical evidence of what the pack read, at the time of the run, with the accounts that you connected. It is not an assessment, and it does not say what Copilot will answer.",
+      "The numbers of documents are orders of magnitude, as the search index returns them at the time of the query.",
+      "A site in the list is not a problem in itself: its owner decides who should see it. MP.DEXPO.1001 to 1003 ask for a review, and never fail.",
+      "Finding nothing does not prove that nothing is open: the page of each test says what stays out of its reach.",
+      "The report holds site addresses, owner accounts and group names, never a file name. Treat it as internal. To pass it on, run the pack alone (-SkipBuiltIn, -RedactUserIdentity AllOutputs) from a folder without a Custom folder, and check that every test ID starts with MP.DEXPO. Accounts become pseudonyms, not anonymous; group and policy names stay: read the report first.",
+      "After the audit, delete the application of the witness, then delete it for good: the README shows how."
+    ]
+  },
+  "AppOnly": {
+    "Supported": false,
+    "Text": "The SharePoint account and the witness sign in through a browser, so MP.DEXPO.1001 and MP.DEXPO.1002 need somebody at the console. The other tests of the pack were not run app-only."
+  },
+  "Links": [
+    {
+      "Text": "Microsoft's plan to secure and govern Copilot",
+      "Url": "https://learn.microsoft.com/copilot/plan/secure-govern-copilot-foundational-deployment-guidance"
+    },
+    {
+      "Text": "Data, Privacy, and Security for Microsoft Copilot",
+      "Url": "https://learn.microsoft.com/copilot/plan/microsoft-365-copilot-privacy"
+    },
+    {
+      "Text": "Maester Packs",
+      "Url": "https://maester.dev/docs/packs"
+    }
+  ],
+  "Support": {
+    "Tests": "https://github.com/julien-ly/maester-pack-dexpo/issues",
+    "Pack": "https://github.com/julien-ly/maester-pack-dexpo/issues"
+  }
+}

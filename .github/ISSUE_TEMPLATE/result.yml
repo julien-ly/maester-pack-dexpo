@@ -1,0 +1,52 @@
+name: A result looks wrong
+description: A site is missing or should not be there, a reason is wrong, or a test passes, fails or is skipped when you expect otherwise.
+body:
+  - type: markdown
+    attributes:
+      value: Mask tenant names, IDs, accounts and site addresses in everything you paste. Never attach a report or its page "Exposed sites".
+  - type: input
+    id: test
+    attributes:
+      label: Test ID
+      placeholder: MP.DEXPO.1002
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions of the pack and of Maester
+      placeholder: The pack version from Get-MtPack, and the Maester version
+    validations:
+      required: true
+  - type: input
+    id: connections
+    attributes:
+      label: Services connected
+      description: The ones that Connect-Maester shows as Connected.
+      placeholder: Graph, DEXPO.SharePointAdmin, DEXPO.Witness
+    validations:
+      required: true
+  - type: input
+    id: tenant
+    attributes:
+      label: Tenant type
+      description: Licenses, such as Business Premium, E3 or E5; roughly how many users and how many sites.
+      placeholder: E3, about 2,000 users and 500 sites
+  - type: textarea
+    id: portal
+    attributes:
+      label: What the admin center or the site shows, masked
+      description: For a site, its Owners, Members and Visitors, and the rights given directly. For the witness, whether a search by hand finds the site.
+  - type: textarea
+    id: result
+    attributes:
+      label: Result, masked
+      description: The result text of the test. One or two lines of the table are enough.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and why
+    validations:
+      required: true

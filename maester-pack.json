@@ -1,0 +1,91 @@
+{
+  "$schema": "https://maester.dev/schemas/maester-pack-1.0.json",
+  "Id": "julien-ly.copilot-data-exposure",
+  "Guid": "8055937b-74a7-45ba-bd06-bbbc8d6b0eec",
+  "Name": "Copilot data exposure",
+  "Description": "Technical evidence of what is already open inside a tenant before Microsoft 365 Copilot is deployed: what Microsoft Search returns to an ordinary employee, and why. Read-only. It does not predict what Copilot answers. Not made by Microsoft.",
+  "Version": "0.1.0",
+  "Publisher": "julien-ly",
+  "License": "MIT",
+  "Homepage": "https://github.com/julien-ly/maester-pack-dexpo",
+  "Support": "https://github.com/julien-ly/maester-pack-dexpo/issues",
+  "SecurityContact": "https://github.com/julien-ly/maester-pack-dexpo/security/advisories/new",
+  "Guide": "maester-pack.guide.json",
+  "Banner": "assets/banner.png",
+  "RequiresMaester": ">=3.0",
+  "Code": "DEXPO",
+  "Suites": ["tests"],
+  "Helpers": ["helpers"],
+  "Connectors": [
+    {
+      "Service": "DEXPO.SharePointAdmin",
+      "DisplayName": "SharePoint Online administration",
+      "File": "connector/Connect-MtDexpoSharePoint.ps1",
+      "Connect": "Connect-MtDexpoSharePoint",
+      "Test": "Test-MtDexpoSharePoint",
+      "Disconnect": "Disconnect-MtDexpoSharePoint"
+    },
+    {
+      "Service": "DEXPO.Witness",
+      "DisplayName": "Copilot data exposure witness",
+      "File": "connector/Connect-MtDexpoWitness.ps1",
+      "Connect": "Connect-MtDexpoWitness",
+      "Test": "Test-MtDexpoWitness",
+      "Renew": "Update-MtDexpoWitness",
+      "Disconnect": "Disconnect-MtDexpoWitness"
+    }
+  ],
+  "Settings": {
+    "Dexpo.WholeCompanyPercent": {
+      "Type": "int",
+      "Default": 50,
+      "Description": "The share of the active members, in percent, from which a group is reported as large."
+    },
+    "Dexpo.MaximumSites": {
+      "Type": "int",
+      "Default": 200,
+      "Description": "How many sites the pack can read the permissions of, through SharePoint Online, in one run. A refused site does not count."
+    },
+    "Dexpo.MaximumSiteAttempts": {
+      "Type": "int",
+      "Default": 2000,
+      "Description": "How many sites the pack can ask SharePoint Online for the permissions of, in one run, the refused ones included."
+    },
+    "Dexpo.StaleDays": {
+      "Type": "int",
+      "Default": 180,
+      "Description": "The number of days without a change before a site is considered stale."
+    }
+  },
+  "Report": {
+    "Navigation": [
+      { "Title": "Overview", "View": "pack" },
+      { "Title": "Exposed sites", "View": "attachment", "Attachment": "Exposed sites" },
+      {
+        "Section": "Results",
+        "Items": [
+          { "Title": "All results", "Id": "results", "View": "tests" },
+          { "Title": "Investigate", "Id": "investigate", "View": "tests", "Result": "Investigate" },
+          { "Title": "Failed", "Id": "failed", "View": "tests", "Result": "Failed" },
+          { "Title": "Skipped", "Id": "skipped", "View": "tests", "Result": "Skipped" }
+        ]
+      },
+      {
+        "Section": "Set up",
+        "Items": [
+          { "Title": "Get started", "Id": "start", "View": "guide", "Page": "start" },
+          { "Title": "Connect", "Id": "connect", "View": "guide", "Page": "connect" },
+          { "Title": "Run", "Id": "run", "View": "guide", "Page": "run" }
+        ]
+      },
+      { "Title": "About this pack", "Id": "about", "View": "about" }
+    ]
+  },
+  "Uses": {
+    "Services": ["Graph", "ExchangeOnline", "SecurityCompliance", "SharePointOnline", "DEXPO.SharePointAdmin", "DEXPO.Witness"],
+    "GraphScopes": ["Directory.Read.All", "RoleManagement.Read.Directory", "RoleEligibilitySchedule.Read.Directory"],
+    "TenantWrites": [],
+    "Network": ["login.microsoftonline.com", "*.sharepoint.com"],
+    "Modules": []
+  }
+}

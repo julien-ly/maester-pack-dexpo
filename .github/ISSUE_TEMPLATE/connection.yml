@@ -1,0 +1,42 @@
+name: The witness or SharePoint does not connect
+description: A connector of the pack refuses the account, or a sign-in fails.
+body:
+  - type: markdown
+    attributes:
+      value: Mask tenant names, IDs, accounts and addresses in everything you paste. Never paste a token, a password or the address of a sign-in page.
+  - type: dropdown
+    id: connector
+    attributes:
+      label: Connector
+      options:
+        - DEXPO.Witness
+        - DEXPO.SharePointAdmin
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: What Connect-Maester says
+      description: The line of its table of connections. For a failed sign-in, run it again with -Verbose and add the lines of the pack, masked.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions of the pack and of Maester
+      placeholder: The pack version from Get-MtPack, and the Maester version
+    validations:
+      required: true
+  - type: input
+    id: modules
+    attributes:
+      label: Versions of PowerShell and of the modules
+      description: Microsoft.Graph.Authentication, Microsoft.Online.SharePoint.PowerShell and, if you use it, PnP.PowerShell. Say also which system you are on.
+      placeholder: PowerShell 7.7.1 on Windows, Microsoft.Graph.Authentication 2.41.2
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Such as a Conditional Access policy that applies to the witness, or other modules already loaded in the console.
