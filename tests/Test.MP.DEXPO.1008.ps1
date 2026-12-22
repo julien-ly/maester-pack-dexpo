@@ -5,14 +5,15 @@
 
     .DESCRIPTION
     This setting decides whether a new share becomes, by default, a link for the whole organization. This test runs the
-    Maester check CISA.MS.SHAREPOINT.2.1 and gives its verdict. It reads the setting, not the links.
+    Maester check CISA.MS.SHAREPOINT.2.1. It reads the setting, not the links.
 
     The check reads DefaultSharingLinkType. Microsoft says that CoreDefaultShareLinkScope and
     OneDriveDefaultShareLinkScope replace it. The test shows them, from the same settings, and ends in Investigate when
-    they point to another link.
+    they point to another link or the comparison is inconclusive.
 
-    That check reads SharePoint Online through PnP.PowerShell. The test declares no service on purpose: Maester would
-    then skip it as "Not connected to SharePoint Online", even when DEXPO.SharePointAdmin is connected.
+    The check reads SharePoint Online through PnP.PowerShell. When Graph is connected, DEXPO.SharePointAdmin or
+    DEXPO.Witness provides the address for the tenant comparison. The test declares no service so it can explain
+    which connection is missing.
     #>
     [MaesterTest(
         Id             = 'MP.DEXPO.1008',

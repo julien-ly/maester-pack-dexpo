@@ -5,7 +5,7 @@
 
     .DESCRIPTION
     Any employee can join a public Microsoft 365 group without asking its owner, and open what it shares. This test runs
-    the Maester check CIS.M365.1.2.1 and gives its verdict.
+    the Maester check CIS.M365.1.2.1. A pass requires at least one group and a known visibility for each group.
 
     ApprovedGroups, the parameter of that check for the groups that are public on purpose, needs Maester 3.1.0 or later.
     #>

@@ -149,6 +149,6 @@ function Read-MtDexpoGraph {
         Invoke-MtGraphRequest -RelativeUri $RelativeUri -Filter $Filter -Select $Select -QueryParameters $query -DisableCache -ErrorAction Stop
     } catch {
         Write-Verbose "Reading $RelativeUri failed: $($_.Exception.Message)"
-        throw (Get-MtDexpoRefusal -Reason 'CheckNotRead')
+        throw (Get-MtDexpoRefusal -Reason 'CheckNotRead' -ErrorRecord $_)
     }
 }

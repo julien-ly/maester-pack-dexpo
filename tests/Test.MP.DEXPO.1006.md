@@ -12,10 +12,10 @@ test runs the Maester check `CIS.M365.3.2.3` and gives its verdict. It changes n
   exclusions: it does not count.
 - **Failed**: no policy meets these criteria.
 
-The check reads each value of the scope in the first of `ImmutableIdentity`, `Identity`, `Name` and `DisplayName` that
-holds something, and counts the policy for all users when that first value is All. A group whose `ImmutableIdentity`
-holds its ID is read by that ID, whatever its name. A value without `ImmutableIdentity` or `Identity`, whose name is All,
-reads as all users: open the policy to confirm who it covers.
+For each scope entry, the check uses the string itself or the first non-null value of `ImmutableIdentity`, `Identity`,
+`Name` and `DisplayName`, in that order. An empty string stops the lookup, even if the next property says All. The
+check treats All as all users. A group named All can count if both identity properties are null. Open the policy to
+confirm who it covers.
 - **Skipped**: Security & Compliance PowerShell is not connected, the license is missing, or the read was refused.
 - **Error**: the account's role does not give access to the command that the check runs. The Global Reader role does.
 

@@ -14,7 +14,8 @@
 
     - DefaultLinkToExistingAccess true makes the default a link for the people who already have access, whatever the
       scope says;
-    - otherwise a scope that is set gives the default. Uninitialized means not set: DefaultSharingLinkType then applies;
+    - otherwise a scope that is set gives the default. When the scope is Uninitialized, the pack assumes
+      DefaultSharingLinkType applies;
     - a setting that is not returned, or DefaultSharingLinkType at None, which selects no fixed link, gives Unknown,
       never a difference.
 

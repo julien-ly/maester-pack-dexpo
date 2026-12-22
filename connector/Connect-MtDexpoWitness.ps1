@@ -117,7 +117,16 @@ function Update-MtDexpoWitness {
         Clear-MtDexpoWitnessSession
         return
     }
-    $token = Get-MtDexpoWitnessToken -State $state -ForceRefresh
+    try { $token = Get-MtDexpoWitnessToken -State $state -ForceRefresh } catch {
+        # A temporary outage does not shorten or extend the current session.
+        $status = Get-MtDexpoHttpStatus -ErrorRecord $_
+        $failure = $_.Exception.GetBaseException()
+        Write-Verbose "The witness token could not be renewed: $($failure.Message)"
+        $temporary = $status -in 408, 429, 500, 502, 503, 504 -or $failure -is [TimeoutException] -or $failure -is [OperationCanceledException] -or
+            ($null -eq $status -and $failure -is [System.ComponentModel.Win32Exception] -and $failure.GetType().Name -eq 'SocketException')
+        if ($temporary -and ([datetime]$state.ExpiresOn).ToUniversalTime() -gt [datetime]::UtcNow) { return }
+        throw (Get-MtDexpoRefusal -Reason 'WitnessToken')
+    }
     $state.ExpiresOn = $token.ExpiresOn
     Set-MtConnectionState -Service 'DEXPO.Witness' -Value $state -Account $state.Witness.UserPrincipalName -Tenant $state.SharePointUrl
 }

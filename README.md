@@ -31,21 +31,25 @@ and [`MT.1051`](https://maester.dev/docs/tests/MT.1051) for the paths to Global 
 | `MP.DEXPO.1005` | Sensitivity labels published for files, with `MT.1173`, and whether one label policy covers the whole company | Security & Compliance |
 | `MP.DEXPO.1006` | Data loss prevention policy for Copilot, with `CIS.M365.3.2.3` | Security & Compliance |
 | `MP.DEXPO.1007` | The unified audit log, with `CIS.M365.3.1.1` | Exchange Online |
-| `MP.DEXPO.1008` | The link that is selected when somebody shares a file, with `CISA.MS.SHAREPOINT.2.1` | SharePoint Online through PnP.PowerShell |
+| `MP.DEXPO.1008` | The link that is selected when somebody shares a file, with `CISA.MS.SHAREPOINT.2.1` | SharePoint Online through PnP.PowerShell and, when Graph is connected, either `DEXPO.SharePointAdmin` or `DEXPO.Witness` |
 
 A full run requires Microsoft Graph. With -SkipGraphConnect, Maester skips the initial connection check. Tests that
 require Graph are skipped if Graph is not connected. Each other connection is optional: a test whose connection is
 missing is skipped, and the others run. Each of the last five runs a check that ships with Maester and reports its verdict: this pack does not
-include a copy of that check. Two of them add a reading, so their verdict can differ from that of the check.
+include a copy of that check. Three of them add a reading, so their verdict can differ from that of the check.
+When `CIS.M365.1.2.1` passes, `MP.DEXPO.1004` counts the Microsoft 365 groups. It skips the test if there are none
+and returns Investigate if the count fails or a group has no visibility.
 `MP.DEXPO.1005` reads who gets the labels: when `MT.1173` passes but no policy is confirmed for the whole company, it ends
 in Investigate. `MP.DEXPO.1008` reads the newer settings of the default link: when they point to another link than
 `DefaultSharingLinkType`, or when that cannot be established, it ends in Investigate, without the conclusion of
 `CISA.MS.SHAREPOINT.2.1`.
 
 **The page "Exposed sites"**, in the pack menu, lists every site that the witness finds or that is open to the whole
-company, and those with something shared below the site level. `MP.DEXPO.1002` writes it, or `MP.DEXPO.1001` when
-SharePoint is not connected: with SharePoint and without `MP.DEXPO.1002` in the run, the report has no such page. It gives the reason, Restricted Content Discovery, the
-signals, the owner, the label and the last change. Maester leaves it out of a report made with `-RedactUserIdentity`.
+company by its permissions or by default through a public group. It also lists sites with a share below site level,
+an unresolved permission with View Items or a group whose visibility is unknown. `MP.DEXPO.1002` writes it, or `MP.DEXPO.1001` when SharePoint is not connected.
+With SharePoint and without `MP.DEXPO.1002` in the run, the report has no such page. When available, it gives the reason,
+Restricted Content Discovery, restricted access control, information barriers mode, signals, owner, label and last change.
+Maester leaves it out of a report made with `-RedactUserIdentity`.
 
 ### Tests in progress
 
@@ -195,7 +199,8 @@ browser. It adds no application and no consent to the tenant.
 **`MP.DEXPO.1008` uses another connection**, the one that Maester has for SharePoint Online, through `PnP.PowerShell`.
 It requires an application registered in the tenant, which [Maester's
 guide](https://maester.dev/docs/connect-maester#connect-to-sharepoint-online-optional) gives a delegated permission of
-full control.
+full control. When Microsoft Graph is connected, also connect `DEXPO.SharePointAdmin` or `DEXPO.Witness` so the pack
+can verify that the PnP connection is for the same tenant. Otherwise the test is skipped.
 
 - **If your tenant already has this application**, use the second command of [Run](#run).
 - **If not, do not register one for this test alone.** Read the setting manually: in the SharePoint admin center, open
@@ -254,8 +259,10 @@ and "Copilot data exposure witness". The first is not the "SharePoint Online" of
     documents, then by address, and keeps a place in both limits for each site that your account administers for sure.
   - **Order of the tables.** `MP.DEXPO.1001` shows the sites with the most signals first. `MP.DEXPO.1002` shows the
     sites that were read and are open, then those of public groups that the witness confirms, then those not
-    confirmed, then those with only something shared below the site level, each with the most signals first.
-  - **The details of a site** (its owner, label and Restricted Content Discovery) take a read of their own. A site whose
+    confirmed, then sites with a share below site level or an unresolved permission, then sites with unknown group
+    visibility. Within each set, the sites with the most signals come first.
+  - **The details of a site** (its owner, label, Restricted Content Discovery, restricted access control and information
+    barriers mode) take a read of their own. A site whose
     permissions were read always gets one, and so does a site that the witness finds. Of the other sites, at most
     `Dexpo.MaximumSites` get one in a run; the rest show only what the list of sites says.
 - **The first attempt to connect to Security & Compliance may fail with "Operation did not start in the allotted
@@ -376,15 +383,22 @@ it, the test fails on every public group.
   Investigate, not Failed.
 - **"No active owner"** means that every owner of the Microsoft 365 group of the site is a disabled account. The admin
   centers still show an owner, but nobody can sign in to look after the site.
+- **Tests in one run share their readings.** If the threshold changes, the pack uses the same group sizes and site
+  permissions to decide which groups qualify. If the witness session expires, the pack tries to renew it. If that
+  fails, the site permissions already read remain available and `MP.DEXPO.1003` cannot pass.
+- **When run separately**, a test that starts a fresh set of reads clears the relevant Maester cache. A different test
+  that reuses recent readings in the same session says so in the result.
 
 ### `MP.DEXPO.1001`
 
 - **The counts are approximate.** They say what Microsoft Search returns to this account, not what Copilot
   answers.
 - **The figures are those the search index returns at the time of the query.** A recent change may not be in them yet.
-- **An empty search is not, in itself, a good result.** When nothing comes back, not even a page, the result is
-  Investigate too: check first that search works for this account. The page of the test says what to check: the license,
-  Restricted SharePoint Search and the index. A witness without a OneDrive is normal, as for a new hire.
+- **An empty search is not, in itself, a good result.** When nothing comes back, the result is Investigate.
+  The test checks the current SharePoint plan again. Also check Restricted SharePoint Search and the index.
+  A new hire may have no OneDrive. A missing count does not establish that the search found nothing.
+- If the groups of the witness could not be read again and its sign-in list excluded a private group site, the test
+  returns Investigate. If that list excluded no site, the result notes the fallback.
 - **Missing search results do not prove that no content is exposed.** The page of the test lists what stays out of search.
 - **"Not explained" is a lead, not a mistake.** The permissions of the site were read, and no wide group has a right. A
   smaller group that the witness is in often explains it.
@@ -398,34 +412,43 @@ it, the test fails on every public group.
 
 - **"Shared below the site level" is not an open site.** The whole company has Limited Access on the site, which
   SharePoint gives by itself when a file, a folder or a list is shared. The site is listed, and not counted as open.
+  On classic publishing sites, check the site group first. Keep Everyone in Style Resource Readers when SharePoint
+  uses it to give readers access to the site's style resources.
   Another right that does not show the items of the site is not listed: `MP.DEXPO.1001` gives it as the reason, "A right
   that doesn't show the items of the site", and says nothing of what is shared.
-- **`MP.DEXPO.1002` starts with the sites whose permissions were not read**, when there are any: how many, and why. The
-  next sentence is "Open sites found", "No open site found", or "Sites open by default, permissions not read" when only
-  public Microsoft 365 groups open sites. "No open site found" says nothing about the sites whose permissions were not
-  read.
+- **`MP.DEXPO.1002` starts with the sites whose permissions were not read**, when there are any, and explains why.
+  "No open site found" covers only sites that were read. "Open status unknown" means a permission includes View Items
+  but the pack could not identify its holder or measure a group. An object missing from the directory is listed separately.
 - **"Not confirmed" means deduced, not read.** The permissions of the site were not read, and its Microsoft 365 group is
   public. Microsoft
   [documents](https://learn.microsoft.com/sharepoint/default-sharepoint-groups#special-sharepoint-groups) that, on a
   team site connected to a public Microsoft 365 group, "Everyone except external users" has the Edit level by default.
-  `MP.DEXPO.1004` reports the same group. Check the site with its owner.
+  When it runs, `MP.DEXPO.1004` reports the same group. Check the site with its owner. A group returned without
+  visibility is listed separately when site permissions are unavailable. It is not counted as public.
 - **"SharePoint search returned content from it to the witness" is an observation, not a proof of access.** The witness
   is neither a member nor an owner of the group. The permissions of the site and the access to its files were not
   checked: with information barriers, Microsoft says that a result can show while the file stays refused ([Information
   barriers in SharePoint](https://learn.microsoft.com/purview/information-barriers-sharepoint#search)). The members and
   the owners of the group are read during the run: when they cannot be read, the site stays not confirmed.
-- **`MP.DEXPO.1002` passes when no site is open and the permissions of every site were read**, which is rare. Something
-  shared below the site level does not prevent a pass: the first sentence says in how many sites, and the list names them.
-  The test does not read sharing links, subsites that have permissions of their own, or OneDrive.
+- **`MP.DEXPO.1002` passes when no site is open by its permissions and every site was read**, provided that no
+  unresolved entry includes View Items. A share below the site level or an unidentified entry without View Items
+  does not prevent a pass. The result gives the site counts. The test does not read sharing links, subsites with
+  their own permissions, or OneDrive.
 - **The RCD column of `MP.DEXPO.1002`** says On when Restricted Content Discovery is on for the site. The site stays open:
   Microsoft says that organization-wide search and Copilot leave it out, but not a search started from the site, nor a
-  document already open. This can explain an open site that the witness does not find. An empty cell means
+  document already open. This can explain an open site that a complete search did not return. An empty RCD cell means
   not turned on, or not returned by SharePoint.
+- **Restricted access control (RAC) and information barriers** can still restrict access. The test reports both from the
+  same site details as RCD. An unavailable setting reads "Not read". "Not set" means SharePoint returned an empty
+  string for the information barriers mode. When details cannot be read, an empty list of signals is also marked
+  "Not read". These settings do not change the verdict on permissions.
 - **Names decide nothing.** A site is open when the right of the whole company includes View Items. The name of the
   right, in the language of the site, and its type are only shown.
 
 ### Other tests
 
+- **`MP.DEXPO.1003`** measures active members and counts active guests separately. A rule can allow guests even when
+  their current number is unknown. "Met in a site" covers only the permissions read during this run.
 - **`MP.DEXPO.1005` passes only when one label policy covers the whole company.** Otherwise the result is Investigate,
   with the number of accounts and groups, exceptions, adaptive scopes and administrative units of each policy.
 - **A pass of `MP.DEXPO.1006` does not show that files are protected.** It passes with any enforced rule that has a
@@ -435,7 +458,9 @@ it, the test fails on every public group.
 - **`MP.DEXPO.1008` reads a setting, not the links.** A site or a label can have a default link of its own, and people
   can pick another link among those that the sharing settings allow. The Maester check reads `DefaultSharingLinkType`.
   The test also shows `CoreDefaultShareLinkScope` and `OneDriveDefaultShareLinkScope`, which Microsoft says replace it,
-  and ends in Investigate when they point to another link.
+  and ends in Investigate when they point to another link or the comparison is inconclusive. This includes
+  `DefaultSharingLinkType` set to `None`. When a scope is `Uninitialized` and the link to existing access is off,
+  the pack assumes the older setting applies to that service.
 
 ### Owners and affected objects
 
@@ -515,7 +540,8 @@ the organization members who signed in with that method ([Set-SPOTenant,
 ShowAllUsersClaim](https://learn.microsoft.com/powershell/module/microsoft.online.sharepoint.powershell/set-spotenant)).
 Microsoft does not give the form of its login, so the pack does not recognize it, and does not count such a site as
 open. "Unresolved permission" is the reason that `MP.DEXPO.1001` writes for such a site when the witness finds it, and
-`MP.DEXPO.1002` says in its notes how many sites hold an entry that was not identified. One of these groups is known: Microsoft describes "All Users (authenticated)" as the same as Everyone
+`MP.DEXPO.1002` counts such sites even when the right lacks View Items. If the holder is a known group whose size
+could not be read, the result says so. One of these claim groups is known: Microsoft describes "All Users (authenticated)" as the same as Everyone
 ([Set-SPOTenant](https://learn.microsoft.com/powershell/module/microsoft.online.sharepoint.powershell/set-spotenant)).
 
 ## Check Copilot connectors by hand
@@ -604,6 +630,19 @@ and PnP.PowerShell 3.4.1. PnP.PowerShell loaded before the Microsoft SharePoint 
   original JSON without another sign-in. The accounts checked appeared as pseudonyms. The "Exposed sites" page was
   absent. The fields for system information, the command, output files, settings and run metadata were empty. The
   report still contained tenant details and SharePoint addresses.
+
+### December 22, 2026
+
+All eight tests in 0.1.1 ran once on a live tenant with PowerShell 7.7.0, Maester 3.0.0,
+Microsoft.Graph.Authentication 2.41.2, ExchangeOnlineManagement 3.11.1, and PnP.PowerShell 3.4.1.
+
+The **RAC** and **Information barriers** columns appeared in the report for `MP.DEXPO.1002` and on the
+"Exposed sites" page. A separate call to `Get-SPOSite` with Microsoft.Online.SharePoint.PowerShell 16.0.27424.12000
+returned `False` for `RestrictedAccessControl` and an empty string for `InformationBarriersMode` on one ordinary site.
+
+RAC set to **On**, a nonempty information barriers mode, and renewal of the witness session were tested only with
+simulated services. The three changes made after this run were checked offline only. These include the "Not set"
+display for an empty mode, the advice to retry before reconnecting the witness, and this verification note.
 
 ### Limits of the live runs
 
@@ -766,8 +805,8 @@ for it either.
 
 **When the role does not give access to a command, `MP.DEXPO.1005` and `MP.DEXPO.1006` end in Error, not in "access
 denied".** Security & Compliance and Exchange Online do not load the commands that a role does not grant. The Maester
-check then does not find the one it needs, and the error names it, such as `Get-Label`. It says nothing about the
-tenant: run the test again with a role that opens the command. `MP.DEXPO.1007` checks first that Exchange Online gives
+check then does not find the one it needs. The error names the check. The command name, such as `Get-Label`, may
+appear in verbose output. Run the test again with a role that grants the command. `MP.DEXPO.1007` checks first that Exchange Online gives
 `Get-AdminAuditLogConfig`, and is skipped when it does not. With the Global Reader role, the three commands were there
 on a lab tenant, and none of these tests ended in Error.
 

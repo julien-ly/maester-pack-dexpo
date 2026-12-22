@@ -38,8 +38,7 @@
     $check = Get-MtDexpoBuiltInResult -Id $Id
     if (-not $check) { return $null }
     $text = "Result of the Maester check **$Id**: $($check.Result.ToLowerInvariant())."
-    if ($check.Result -eq 'Passed') { $text = "$Passed`n`n$text" }
-    elseif ($LaterParameter -and @($check.Parameters | Where-Object { $_.Name -eq $LaterParameter }).Count -eq 0) { $text += " $LaterText" }
+    if ($check.Result -ne 'Passed' -and $LaterParameter -and @($check.Parameters | Where-Object { $_.Name -eq $LaterParameter }).Count -eq 0) { $text += " $LaterText" }
     $verdict = $check.Result
     if ($GroupNote) {
         # A pass needs groups that were read, each with a visibility.
@@ -51,10 +50,12 @@
         $text += " $(Format-MtDexpoGroupCountNote -Count $count)"
         if ($verdict -eq 'Passed' -and (-not $count.IsRead -or $count.Unknown -gt 0)) {
             $verdict = 'Investigate'
-            $text += " This is not a pass: $(if (-not $count.IsRead) { 'the groups that the check read could not be counted' } else { 'a group without a visibility can be public' })."
+            $reason = if (-not $count.IsRead) { 'The pack could not count the groups that the check read.' } else { 'A group with no reported visibility could be public.' }
+            $text = "$reason`n`n$text"
         }
     }
-    if ($check.Body) { $text += "`n`n$($check.Body)" }
+    if ($verdict -eq 'Passed') { $text = "$Passed`n`n$text" }
+    if ($check.Body -and $verdict -eq $check.Result) { $text += "`n`n$($check.Body)" }
     $detail = Get-MtDexpoResultDetail -Text $text
     if ($verdict -eq 'Investigate') { Add-MtTestResultDetail -Investigate @detail } else { Add-MtTestResultDetail @detail }
     $verdict -eq 'Passed'
@@ -89,14 +90,29 @@ function Get-MtDexpoBuiltInResult {
     }
     $unknown = @($match | Where-Object State -EQ 'TenantNotVerified' | ForEach-Object Name)
     if ($unknown.Count -gt 0) {
-        Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason "The Maester check $Id was not run. The tenant of this connection could not be verified: $($unknown -join ' and ')."
+        $reason = "The Maester check $Id was not run. The tenant of this connection could not be verified: $($unknown -join ' and ')."
+        if ($unknown -contains 'PnP.PowerShell') { $reason += ' Connect DEXPO.SharePointAdmin or DEXPO.Witness and check the SharePoint address in your PnP connection.' }
+        Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason $reason
         return $null
     }
 
     $row = $null
+    # Invoke-Maester clears these caches itself. A standalone check can inherit data from another tenant.
+    if (-not (Test-MtDexpoInvokeMaester)) {
+        if ($known.Service -contains 'Graph') { Clear-MtGraphCache }
+        # The audit and DLP checks use Get-MtExo. MT.1173 reads the labels directly.
+        if ($Id -in 'CIS.M365.3.1.1', 'CIS.M365.3.2.3') { Clear-MtExoCache }
+        if ($known.Service -contains 'SharePointOnline') {
+            # Get-MtSpo reads the settings immediately. Handle a refusal just like one from the check.
+            try { $null = Get-MtSpo -ClearCache -ErrorAction Stop }
+            catch { $row = [pscustomobject]@{ Result = 'Error'; ReasonDetail = ''; ErrorRecord = $_ } }
+        }
+    }
     $problem = ''
     $mtErrors = $null
-    try { $row = @(Invoke-MtTest -Id $Id -ErrorAction SilentlyContinue -ErrorVariable mtErrors) | Where-Object { $_.Id -eq $Id } | Select-Object -First 1 } catch { $problem = [string]$_.Exception.Message }
+    if (-not $row) {
+        try { $row = @(Invoke-MtTest -Id $Id -ErrorAction SilentlyContinue -ErrorVariable mtErrors) | Where-Object { $_.Id -eq $Id } | Select-Object -First 1 } catch { $problem = [string]$_.Exception.Message }
+    }
     if (-not $row) {
         if (-not $problem -and $mtErrors) { $problem = [string]$mtErrors[0].Exception.Message }
         # The message of the error stays out of the result.
@@ -107,12 +123,19 @@ function Get-MtDexpoBuiltInResult {
     $result = [string]$row.Result
     $reason = [string]$row.ReasonDetail
     if ($result -eq 'Error') {
-        $detail = "$reason $(if ($row.PSObject.Properties['ErrorRecord']) { $row.ErrorRecord })"
+        $record = if ($row.PSObject.Properties['ErrorRecord']) { $row.ErrorRecord }
+        $detail = "$reason $record"
         Write-Verbose "The Maester check $Id ended in error: $detail"
         # Only the kind of refusal is kept: the message of the error can hold an address or an account.
-        $refusal = [regex]::Match($detail, '\b(401|403)\b|Forbidden|Unauthorized|Authorization_RequestDenied|Access is denied')
-        if (-not $refusal.Success) { throw "The Maester check $Id ended in error." }
-        $kind = switch -Regex ($refusal.Value) { '^401$|Unauthorized' { 'HTTP 401' } '^403$|Forbidden' { 'HTTP 403' } default { $refusal.Value } }
+        $kind = switch -Regex ($detail) {
+            '\b401\b|\bUnauthorized\b(?! operation)' { 'HTTP 401'; break }
+            '\b403\b|Forbidden' { 'HTTP 403'; break }
+            'Authorization_RequestDenied' { 'Authorization_RequestDenied'; break }
+        }
+        if (-not $kind) {
+            if (($record -is [System.Management.Automation.ErrorRecord] -and (Test-MtDexpoAccessDenied -ErrorRecord $record)) -or (Test-MtDexpoAccessDenied -Message $detail)) { $kind = 'Access denied' }
+            else { throw "The Maester check $Id ended in error." }
+        }
         Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason "The Maester check $Id was refused access ($kind)."
         return $null
     }

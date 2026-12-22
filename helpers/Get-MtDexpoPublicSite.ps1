@@ -19,9 +19,11 @@
 
     if ($Run.PublicGroups) { return $Run.PublicGroups }
     $ids = @{}
+    $Run.UnknownVisibility = @{}
     try {
         foreach ($group in @(Invoke-MtGraphRequest -RelativeUri 'groups' -Filter "groupTypes/any(c:c eq 'Unified')" -ErrorAction Stop)) {
             if ($group.id -and $group.visibility -eq 'Public') { $ids[([string]$group.id).ToLowerInvariant()] = $true }
+            elseif ($group.id -and [string]::IsNullOrWhiteSpace($group.visibility)) { $Run.UnknownVisibility[([string]$group.id).ToLowerInvariant()] = $true }
         }
         $Run.IsPublicGroupRead = $true
     } catch {
@@ -61,14 +63,20 @@ function Test-MtDexpoPublicSite {
 
         # The results kept for this run.
         [Parameter(Mandatory)]
-        [object] $Run
+        [object] $Run,
+
+        # Check for a group returned without its visibility, separately from known public groups.
+        [Parameter()]
+        [switch] $UnknownVisibility
     )
 
     if (-not $Entry -or -not $Entry.GroupId -or $Entry.IsChannel) { return $false }
     # A site over the limit has no result of its own.
     $opening = $Run.Openings[(Get-MtDexpoSiteKey -Url $Entry.Url)]
     if ($opening -and $opening.Status -in 'Read', 'Closed') { return $false }
-    (Get-MtDexpoPublicGroupId -Run $Run).ContainsKey($Entry.GroupId.ToLowerInvariant())
+    $ids = Get-MtDexpoPublicGroupId -Run $Run
+    if ($UnknownVisibility) { return $Run.UnknownVisibility -and $Run.UnknownVisibility.ContainsKey($Entry.GroupId.ToLowerInvariant()) }
+    $ids.ContainsKey($Entry.GroupId.ToLowerInvariant())
 }
 
 function Get-MtDexpoWitnessAccess {

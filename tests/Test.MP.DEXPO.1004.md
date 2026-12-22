@@ -1,13 +1,14 @@
 Any employee can join a public Microsoft 365 group without asking its owner. Its site is usually open to the whole
 company before anybody joins. This test lists the public groups before Microsoft 365 Copilot is deployed.
 
-It runs the Maester check `CIS.M365.1.2.1` and gives its verdict. It changes nothing.
+It runs the Maester check `CIS.M365.1.2.1` and counts the groups the check read. It changes nothing.
 
 #### How to read the result
 
 - **Failed**: at least one Microsoft 365 group is public, and the configuration does not approve it.
-- **Passed**: every Microsoft 365 group is private, or approved as public.
-- **Skipped**: Microsoft Graph is not connected, or it refused the read.
+- **Passed**: the check read at least one group, every group has a known visibility, and any public groups are approved.
+- **Investigate**: the check passed, but the pack could not count the groups or a group had no reported visibility.
+- **Skipped**: Microsoft Graph is not connected, it refused the read, or the check passed without reading any groups.
 
 The result says how many Microsoft 365 groups the check read. Its table shows the first 50 public groups. A group with
 hidden membership (`HiddenMembership`) is not public, so the check does not list it: the result gives their number.

@@ -1,5 +1,5 @@
-A right given to the whole company opens a site, and often nobody remembers why. This test reads the rights given on the
-sites you administer, before Microsoft 365 Copilot is deployed, and lists the sites that are open to everyone.
+This test reads the permissions of the sites you administer before a Microsoft 365 Copilot rollout. It lists sites
+whose permissions grant broad access. Restricted access control and information barriers can still block access.
 
 It looks for these groups, in every site group and among the rights given directly on the site:
 
@@ -14,18 +14,20 @@ It changes nothing and opens no file.
 When the permissions of some sites were not read, the result starts with how many, and why. In most companies this is most
 of them: see "Sites that were not read" below. The next sentence says which case applies.
 
-- **Investigate, "Open sites found"**: the permissions of at least one site open it to the whole company. An open site is
-  not a fault by itself. Decide, with its owner, whether the whole company should see it.
-- **Investigate, "Sites open by default, permissions not read"**: no site that was read is open, or none was read, but
-  sites have a public Microsoft 365 group. The result says how many the witness confirms, and how many are not
-  confirmed.
-- **Investigate, "No open site found"**: no site that was read is open to the whole company, but some sites were not
-  read, or an entry of the permissions was not identified. This is the usual result when nothing is wrong: an account
-  rarely administers every site.
-- **Passed**: the permissions of every site were read, and no site is open to the whole company. Something below the site
-  level can still be shared with it: the first sentence says in how many sites, and the list names them. See below what a
-  pass does not show.
-- **Skipped**: SharePoint Online is not connected, or not one site could be read and none belongs to a public group.
+- **Investigate, "Open sites found"** means at least one site's permissions grant View Items to one of the groups
+  above. Ask the owner who should have access.
+- **Investigate, "Sites open by default, permissions not read"** means the test found public Microsoft 365 groups
+  for sites it could not read. It says how many the witness found.
+- **Investigate, "Open status unknown"** means a right includes View Items but its holder could not be identified,
+  its group size could not be read, or the object is no longer in the directory. These sites count toward the 25 rows.
+  The note lists up to five distinct entries and counts the rest.
+- **Investigate, "No open site found"** means none of the permissions read opened a site to a group above, but
+  some sites could not be read.
+- **Passed** means every site's permissions were read and no such group had View Items. The first sentence counts
+  sites with something shared below the site level and sites with unresolved rights without View Items.
+  Neither prevents a pass.
+- **Skipped** means the SharePoint connection could not be verified against Microsoft Graph, or no site permissions
+  were read and no public group was confirmed. A missing group visibility is reported separately.
 
 #### Sites that were not read
 
@@ -35,8 +37,9 @@ neither does a Global Administrator or a Global Reader. Reading them all would t
 each of them. The pack adds no account to a site: that would change the site, and open its content to the account.
 
 The test stops when it has read 200 sites, or when it has asked SharePoint for 2000, the refused ones included. Both
-limits are settings: `Dexpo.MaximumSites` and `Dexpo.MaximumSiteAttempts`. It also stops when SharePoint keeps asking to
-slow down. The result says which one stopped it, and how many sites it left out.
+limits are settings, `Dexpo.MaximumSites` and `Dexpo.MaximumSiteAttempts`. It also stops if SharePoint asks for a wait
+beyond the run's ten-minute budget or the retry limit is reached. The result gives the reason and the number of sites
+left out. A timeout and an expired session (HTTP 401) are reported separately from a refusal.
 
 So the test reads first the sites that the account administers for sure: those whose Microsoft 365 group it owns, and
 those that it is the primary admin of. The site of a private or shared channel never counts among them, because [only
@@ -44,9 +47,9 @@ the members of the channel get
 in](https://learn.microsoft.com/microsoftteams/private-channels#private-channel-sharepoint-sites), not the owners of its
 team. Then come the sites that the witness finds, then those that changed last. When `MP.DEXPO.1001` runs first, it
 reads the sites that the witness finds, in the order of its own result, and keeps a place in both limits for each site
-that the account administers for sure, until this test reads it. When a limit leaves out a site that you administer, the
-result says which setting to raise. When Microsoft Graph does not return the groups that the account owns, only the
-sites that it is the primary admin of come first, and the result says it too.
+that the account administers for sure. This reservation can leave a site out even before any permission is read.
+When a limit leaves out a site that you administer, the result says which setting to raise. When Microsoft Graph
+does not return the groups that the account owns, only sites where it is the primary admin come first.
 
 Without changing a site, this covers a part of them:
 
@@ -54,9 +57,9 @@ Without changing a site, this covers a part of them:
   the site [by default](https://learn.microsoft.com/sharepoint/default-sharepoint-groups#special-sharepoint-groups). The
   test lists the site, and says that this is not confirmed, because its permissions were not read. [Restricted access
   control](https://learn.microsoft.com/sharepoint/restricted-access-control), for one, can limit the site to the members
-  of its group. Check the site with its owner. `MP.DEXPO.1004` reports the same groups as public. The site of a private
-  or shared channel has its own members, and a site locked with no access, or archived, opens to nobody: neither is
-  listed this way.
+  of its group. Check the site with its owner. When it runs, `MP.DEXPO.1004` reports the same groups as public.
+  A site whose group has unknown visibility is listed separately. The site of a private or shared channel has its own
+  members, and a site locked with no access or archived opens to nobody. Neither is listed this way.
 - **`MP.DEXPO.1001`.** The witness finds what is open to it, whoever administers the site. When it finds content in a
   site and is neither a member nor an owner of its group, the result says "SharePoint search returned content from it to
   the witness", and not "not confirmed". This is an observation, not a proof of access: the permissions of the site and
@@ -85,22 +88,27 @@ Microsoft 365 group, and that the witness does not find.
 | Everyone except external users, directly on the site (Read, type 2) | The right shows the items of the site, without a site group | Yes |
 | Its Microsoft 365 group is public, which opens the site by default. SharePoint search returned content from it to the witness, which is neither a member nor an owner of its group. Its permissions and the access to its files were not checked | Its permissions were not read. The group is public, and the witness finds content without being a member or an owner of it | Yes, counted apart |
 | Not confirmed: its permissions were not read. Its Microsoft 365 group is public, which opens the site by default | Its permissions were not read. The group is public | Not confirmed, counted apart |
-| Shared below the site level: Everyone except external users (Limited Access, type 1) | The group has Limited Access on the site | **No** |
-| A right that doesn't show the items of the site: Everyone except external users (Navigation, type 0) | The group has another right that does not show the items of the site | **No**, and not listed |
+| Shared below the site level: Everyone except external users given directly (Limited Access, type 1) | The group has Limited Access on the site | **No** |
+| A right that doesn't show the items of the site: Everyone except external users given directly (Navigation, type 0) | The group has another right that does not show the items of the site | **No**, and not listed |
 
-A site is open when the right of the group includes **View Items** (`ViewListItems`): view items in lists and documents
-in libraries. Read, Edit and the other usual levels include it. With a right that does not, the site is not open.
+A site is open by its permissions when a group above has **View Items** (`ViewListItems`), the right to see items
+in lists and documents in libraries. Read, Edit and the other usual levels include it.
 
-Of these rights, only **Limited Access** (type 1) is listed, apart. SharePoint gives it by itself when one item of a site
-is shared, such as a file, a folder or a list. Open the site and look for what is shared. `MP.DEXPO.1001` counts the
-documents that the witness finds there. Any other right without View Items is not listed in this table, because nothing
+Of the rights without View Items, only **Limited Access** (type 1) indicates a share below the site level.
+SharePoint grants it automatically when a file, folder or list is shared. When it runs, `MP.DEXPO.1001` counts the
+documents that the witness finds there. The table omits other known rights without View Items because nothing
 says that something is shared below it: a permission level that your company made, or type 9. Microsoft does not
 document type 9 ([RoleType](https://learn.microsoft.com/dotnet/api/microsoft.sharepoint.client.roletype)); in a lab,
-SharePoint returned it for Web-Only Limited Access, which gives access to the site object only. `MP.DEXPO.1001` gives
-such a right as the reason when the witness finds the site.
+SharePoint returned it for Web-Only Limited Access, which gives access to the site object only. When the witness
+finds the site, `MP.DEXPO.1001` can report this right.
 
 **On the root site**, this can be the list of links of the SharePoint start page, which SharePoint shares
 with everyone.
+
+**On classic publishing sites**, Microsoft can put **Everyone** in **Style Resource Readers** by default. This group
+lets pages load their styles and other resources. Leave Everyone in the group. If the result also says
+"Everyone given directly", check that separate share in the
+[site permissions report](https://learn.microsoft.com/sharepoint/data-access-governance-site-permissions-report).
 
 No name decides: not the name of the right, which SharePoint writes in the language of the site, and not the name of the
 site group. The type of the right is a number, shown for information. A permission level that your company made has the
@@ -122,9 +130,20 @@ takes a SharePoint Online administrator who is also an administrator of the site
 | no change | Nothing changed in the site for 180 days, by default |
 
 What could not be read is never a signal. For a site without a Microsoft 365 group, the test does not check whether the
-owner is a disabled account. For a site that was left out by a limit, it only has the last change.
+owner is a disabled account. A site left out by a permission limit can still have an owner, label and settings in the
+result if the witness found it or the details were already read. Otherwise the list of sites can give the last change.
+When site details were unavailable, **Signals** keeps any known signals and shows **Not read** if none were available.
 
-#### Restricted Content Discovery
+#### Access restrictions and Restricted Content Discovery
+
+The **RAC** and **Information barriers** columns come from the same site details as RCD. **Not read** means SharePoint
+did not return the setting or the details were unavailable. **Not set** means SharePoint returned an empty string for
+the information barriers mode. Neither setting changes the permission count.
+
+- With [restricted access control](https://learn.microsoft.com/sharepoint/restricted-access-control) on, users outside
+  the allowed groups cannot access the site even if they have permission. Search and Copilot respect this restriction.
+- [Information barriers](https://learn.microsoft.com/purview/information-barriers-sharepoint) can limit access to
+  users in the site's allowed segments. The result shows the mode that SharePoint returned.
 
 The **RCD** column says **On** when Restricted Content Discovery is on for the site. Microsoft then leaves the content
 of the site out of organization-wide search and of Copilot, but not out of a search started from the site itself, nor
@@ -132,8 +151,7 @@ out of a document already open ([Restricted Content
 Discovery](https://learn.microsoft.com/sharepoint/restricted-content-discovery)). It is a way to protect a site while
 its permissions are reviewed.
 
-- **Permissions stay the same.** The site counts as open all the same: whoever the permissions let in can still open it
-  with its address.
+- **Permissions stay the same.** RCD affects discovery. Other access restrictions still apply.
 - **It explains an open site that the witness does not find.** The result says so next to the reason. This is not a proof:
   the site can also be too recent for the index, or taken out of search in its own settings.
 - **It takes time.** A site that has it can still be found for a while, more than a week for a very large one.
@@ -141,11 +159,11 @@ its permissions are reviewed.
   both cases. **Not read** means that a limit was reached first, that SharePoint asked to slow down, or
   that the details of the site were unavailable, such as a refused read.
 
-The test reads this setting. It never turns it on or off.
+The test reads these settings. It never turns them on or off.
 
-The table shows the first 25 sites, and the result says how many are not shown. The page **Exposed sites**, in the pack
-menu, lists them all, with those that the witness finds. A report made with `-RedactUserIdentity` does not have
-this page, and shows a pseudonym in place of each person.
+The table shows the first 25 sites and counts any others. In a full report, the **Exposed sites** page in the pack
+menu also lists the sites the witness finds. A report made with `-RedactUserIdentity` omits this page and shows
+a pseudonym in place of each person.
 
 #### What it does not show
 
@@ -169,7 +187,8 @@ result can say "Global Administrator (Company Administrator)".
 1. For each site, ask its owner who should see it.
 2. In the SharePoint admin center, open the site, then **Membership**, and find the site group that the result names. When
    the right was given directly, open **Site permissions**, then **Advanced permissions settings**, on the site itself.
-3. Replace the wide group with the people or the group that need the site.
+3. If the access is too broad, replace the group with the people who need the site. On classic publishing sites,
+   leave Everyone in Style Resource Readers so that pages display correctly.
 4. For the site of a public Microsoft 365 group, ask whether the group should be private.
 
 #### Related links

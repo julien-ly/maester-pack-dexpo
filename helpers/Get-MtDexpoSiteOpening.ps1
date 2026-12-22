@@ -18,7 +18,7 @@
         Assert-MtDexpoSharePointGo -Run $Run
         try { $sites = @(Get-SPOSite -Limit All -ErrorAction Stop) } catch {
             # The message of the error stays out of the result: only its status, or the stop of the run.
-            if (-not (Wait-MtDexpoThrottle -ErrorRecord $_ -Run $Run -Attempt $attempt)) { throw "SharePoint Online did not return the list of sites$(if ($Run.IsThrottled) { ': it kept asking the pack to slow down, beyond the waits the pack allows' } else { " ($(Get-MtDexpoErrorCategory -ErrorRecord $_))" })." }
+            if (-not (Wait-MtDexpoThrottle -ErrorRecord $_ -Run $Run -Attempt $attempt)) { throw "SharePoint Online did not return the list of sites$(if ($Run.IsThrottled) { ". $(Get-MtDexpoThrottleNote -Run $Run)" } else { " ($(Get-MtDexpoErrorCategory -ErrorRecord $_))." })" }
         }
     }
     $catalog = @{}
@@ -61,10 +61,10 @@ function Get-MtDexpoSiteOpening {
 
     The name and the type of the right are kept to be shown. SharePoint writes the name in the language of the site.
 
-    Returns Status (Read, Closed, AccessDenied, Failed, or a reason of Get-MtDexpoStop), Openings, Below (Limited Access)
-    and NoItems (another right without View Items), each with SiteGroup, Right, Types, Kind, PrincipalId, Name, Share
-    and Guests, and Unknown, the entries with a right on the site that could not be identified. SiteGroup is empty
-    when the right was given directly on the site. Kind (Everyone, EveryoneExceptExternal or DirectoryObject) and
+    Returns Status (Read, Closed, AccessDenied, SessionEnded, NoAnswer, Failed, or a reason of Get-MtDexpoStop),
+    Openings, Below (Limited Access) and NoItems (another right without View Items). Unknown holds unresolved entries
+    with View Items, including SizeNotRead and Deleted. UnknownLimited holds those without View Items. Candidates keeps
+    the rights of measured groups for a change of threshold. SiteGroup is empty for a direct grant. Kind and
     PrincipalId say who holds the right: they sort, signal and merge the entries, never the name.
     #>
     [CmdletBinding()]
@@ -81,7 +81,10 @@ function Get-MtDexpoSiteOpening {
 
     $key = Get-MtDexpoSiteKey -Url $Url
     if ($Run.Openings.ContainsKey($key)) { return $Run.Openings[$key] }
-    $opening = [pscustomobject]@{ Status = 'Read'; Openings = @(); Below = @(); NoItems = @(); Unknown = @() }
+    $opening = [pscustomobject]@{
+        Status = 'Read'; Openings = @(); Below = @(); NoItems = @(); Candidates = @()
+        Unknown = @(); SizeNotRead = @(); Deleted = @(); UnknownLimited = @()
+    }
 
     $entry = $Run.Catalog[$key]
     if ($entry -and $entry.IsClosed) { $opening.Status = 'Closed'; $Run.Openings[$key] = $opening; return $opening }
@@ -94,16 +97,17 @@ function Get-MtDexpoSiteOpening {
     try { $permissions = @(Read-MtDexpoSitePermission -Url $Url -Run $Run) } catch {
         if ($Run.IsThrottled) { $opening.Status = 'Throttled'; return $opening }
         $Run.Openings[$key] = $opening
-        $opening.Status = if (Test-MtDexpoAccessDenied -ErrorRecord $_) { 'AccessDenied' } else { 'Failed' }
+        $opening.Status = Get-MtDexpoSiteReadFailure -ErrorRecord $_
         Write-Verbose "The rights on $Url were not read ($($opening.Status)): $($_.Exception.Message)"
         return $opening
     }
 
     # The site counts as read only once every entry has been looked at: an error on the way leaves it not read.
-    $openings = [System.Collections.Generic.List[object]]::new()
-    $below = [System.Collections.Generic.List[object]]::new()
-    $noItems = [System.Collections.Generic.List[object]]::new()
+    $candidates = [System.Collections.Generic.List[object]]::new()
     $unknown = [System.Collections.Generic.List[string]]::new()
+    $sizeNotRead = [System.Collections.Generic.List[string]]::new()
+    $deleted = [System.Collections.Generic.List[string]]::new()
+    $unknownLimited = [System.Collections.Generic.List[string]]::new()
     try {
         foreach ($permission in $permissions) {
             # An empty site group is an answer. A right given directly needs a holder, and every holder needs a name: an
@@ -113,42 +117,114 @@ function Get-MtDexpoSiteOpening {
             foreach ($login in $logins) {
                 if ([string]::IsNullOrWhiteSpace([string]$login)) { throw 'SharePoint returned a right without the name of its holder.' }
                 $member = Resolve-MtDexpoSiteMember -LoginName $login
-                $wide = $null
-                $isUnknown = $false
+                $group = $null
+                $candidate = $null
+                $cause = $null
                 switch ($member.Kind) {
-                    'EveryoneExceptExternal' { $wide = [pscustomobject]@{ Name = 'Everyone except external users'; Share = $null; Guests = [pscustomobject]@{ Included = $false; Text = 'No' } } }
-                    'Everyone' { $wide = [pscustomobject]@{ Name = 'Everyone'; Share = $null; Guests = (Get-MtDexpoEveryoneGuest -Run $Run) } }
+                    'EveryoneExceptExternal' { $candidate = [pscustomobject]@{ Name = 'Everyone except external users'; Share = $null; Guests = [pscustomobject]@{ Included = $false; Text = 'No' } } }
+                    'Everyone' { $candidate = [pscustomobject]@{ Name = 'Everyone'; Share = $null; Guests = (Get-MtDexpoEveryoneGuest -Run $Run) } }
                     'DirectoryObject' {
                         $group = Get-MtDexpoGroupInfo -GroupId $member.Id -Run $Run -SeenIn 'Site'
-                        if ($group.IsWide) { $wide = [pscustomobject]@{ Name = $group.Name; Share = $group.Size.Percent; Guests = $group.Guests } }
-                        else { $isUnknown = $group.State -eq 'NotRead' -or ($group.State -eq 'Group' -and $null -eq $group.IsWide) }
+                        if ($group.State -in 'NotRead', 'Deleted') { $cause = $group.State }
+                        elseif ($group.State -eq 'Group' -and $null -eq $group.IsWide) { $cause = 'SizeNotRead' }
+                        elseif ($group.State -eq 'Group') { $candidate = [pscustomobject]@{ Name = $group.Name; Share = $group.Size.Percent; Guests = $group.Guests } }
                     }
-                    'Unknown' { $isUnknown = $true }
+                    'Unknown' { $cause = 'NotRead' }
                 }
-                # An entry that cannot see the items of the site does not open it, whoever it is.
-                if ($isUnknown -and $permission.CanViewItems) { $unknown.Add($login) }
-                if (-not $wide) { continue }
-                $found = [pscustomobject]@{ SiteGroup = [string]$permission.SiteGroup; Right = [string]$permission.Right; Types = $permission.Types; Kind = [string]$member.Kind; PrincipalId = $(if ($member.Kind -eq 'DirectoryObject') { ([string]$member.Id).ToLowerInvariant() } else { [string]$member.Kind }); Name = $wide.Name; Share = $wide.Share; Guests = $wide.Guests }
-                if ($permission.CanViewItems) { $openings.Add($found) }
-                elseif (@($permission.Types | Where-Object { $_ -eq 1 }).Count -gt 0) { $below.Add($found) }
-                else { $noItems.Add($found) }
+                # Without View Items the entry still belongs in the report, but cannot open the site.
+                if ($cause) {
+                    if (-not $permission.CanViewItems) { $unknownLimited.Add($login); continue }
+                    $unknown.Add($login)
+                    if ($cause -eq 'SizeNotRead') { $sizeNotRead.Add($login) }
+                    if ($cause -eq 'Deleted') { $deleted.Add($login) }
+                }
+                if (-not $candidate) { continue }
+                $holder = [pscustomobject]@{
+                    SiteGroup = [string]$permission.SiteGroup; Right = [string]$permission.Right; Types = $permission.Types
+                    Kind = [string]$member.Kind; PrincipalId = $(if ($member.Kind -eq 'DirectoryObject') { ([string]$member.Id).ToLowerInvariant() } else { [string]$member.Kind })
+                    Name = $candidate.Name; Share = $candidate.Share; Guests = $candidate.Guests
+                }
+                $candidates.Add([pscustomobject]@{ Holder = $holder; Group = $group; CanViewItems = $permission.CanViewItems })
             }
         }
     } catch {
-        $opening.Status = 'Failed'
+        $opening.Status = Get-MtDexpoSiteReadFailure -ErrorRecord $_
         $Run.Openings[$key] = $opening
         Write-Verbose "The rights on $Url were not read in full: $($_.Exception.Message)"
         return $opening
     }
     $Run.SitesRead++
     $Run.Openings[$key] = $opening
-    $opening.Openings = $openings.ToArray()
-    # Once for each holder, by its kind and ID, and only those that do not open the site in another way. Two groups
-    # with the same name stay two.
-    $opening.Below = @($below | Where-Object { $_.PrincipalId -notin @($openings | ForEach-Object { $_.PrincipalId }) } | Group-Object PrincipalId | ForEach-Object { $_.Group[0] })
-    $opening.NoItems = @($noItems | Where-Object { $_.PrincipalId -notin @(@($openings) + @($opening.Below) | ForEach-Object { $_.PrincipalId }) } | Group-Object PrincipalId | ForEach-Object { $_.Group[0] })
+    $opening.Candidates = $candidates.ToArray()
     $opening.Unknown = [string[]]@($unknown | Select-Object -Unique)
+    $opening.SizeNotRead = [string[]]@($sizeNotRead | Select-Object -Unique)
+    $opening.Deleted = [string[]]@($deleted | Select-Object -Unique)
+    $opening.UnknownLimited = [string[]]@($unknownLimited | Select-Object -Unique)
+    Update-MtDexpoSiteOpening -Run $Run -SiteKey $key
     $opening
+}
+
+function Update-MtDexpoSiteOpening {
+    <#
+    .SYNOPSIS
+    Classifies the rights of one site after a read, or all cached rights after a change of threshold.
+    #>
+    [CmdletBinding()]
+    param(
+        # The results kept for this run, with group sizes and guest access already updated.
+        [Parameter(Mandatory)]
+        [object] $Run,
+
+        # The site just read. Omit to apply a new threshold to every site.
+        [Parameter()]
+        [string[]] $SiteKey = @($Run.Openings.Keys)
+    )
+
+    foreach ($key in $SiteKey) {
+        $opening = $Run.Openings[$key]
+        if ($opening.Status -ne 'Read' -or $null -eq $opening.Candidates) { continue }
+        $openings = [System.Collections.Generic.List[object]]::new()
+        $below = [System.Collections.Generic.List[object]]::new()
+        $noItems = [System.Collections.Generic.List[object]]::new()
+        foreach ($candidate in $opening.Candidates) {
+            $found = $candidate.Holder
+            if ($candidate.Group) {
+                if (-not $candidate.Group.IsWide) { continue }
+                $found.Guests = $candidate.Group.Guests
+            }
+            if ($candidate.CanViewItems) { $openings.Add($found) }
+            elseif ($found.Types -contains 1) { $below.Add($found) }
+            else { $noItems.Add($found) }
+        }
+        $opening.Openings = $openings.ToArray()
+        # Keep each origin once per holder. A stronger right for that holder still takes precedence.
+        $opening.Below = @($below | Where-Object { $_.PrincipalId -notin @($openings | ForEach-Object { $_.PrincipalId }) } | Group-Object -Property PrincipalId, SiteGroup | ForEach-Object { $_.Group[0] })
+        $opening.NoItems = @($noItems | Where-Object { $_.PrincipalId -notin @(@($openings) + @($opening.Below) | ForEach-Object { $_.PrincipalId }) } | Group-Object -Property PrincipalId, SiteGroup | ForEach-Object { $_.Group[0] })
+        if ($Run.Facts -and $Run.Facts[$key]) { Update-MtDexpoSiteSignal -Fact $Run.Facts[$key] -Opening $opening -Status 'Read' }
+    }
+}
+
+function Get-MtDexpoSiteReadFailure {
+    <#
+    .SYNOPSIS
+    Returns a safe reason for an incomplete permission read, without any text from the error.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        # The error that stopped this read.
+        [Parameter(Mandatory)]
+        [System.Management.Automation.ErrorRecord] $ErrorRecord
+    )
+
+    if (Test-MtDexpoAccessDenied -ErrorRecord $ErrorRecord) { return 'AccessDenied' }
+    $status = Get-MtDexpoHttpStatus -ErrorRecord $ErrorRecord
+    if ($status -eq 401) { return 'SessionEnded' }
+    for ($ex = $ErrorRecord.Exception; $ex; $ex = $ex.InnerException) {
+        if (-not $status -and $ex.Message -match '\(401\)\s*Unauthorized\b') { return 'SessionEnded' }
+        if ($ex -is [TimeoutException] -or $ex -is [System.Threading.Tasks.TaskCanceledException] -or $ex.Status -eq [Net.WebExceptionStatus]::Timeout) { return 'NoAnswer' }
+    }
+    'Failed'
 }
 
 function Read-MtDexpoSitePermission {
@@ -299,6 +375,10 @@ function Wait-MtDexpoThrottle {
     $maximumWait = 600
     $wait = if ($asked -gt 0) { $asked } else { 5 * [math]::Pow(2, $Attempt) }
     if ($Run.IsThrottled -or $Attempt -ge $maximumAttempts -or $Run.WaitedSeconds + $wait -gt $maximumWait) {
+        if (-not $Run.IsThrottled -and $Run.WaitedSeconds + $wait -gt $maximumWait) {
+            if ($Run -is [hashtable]) { $Run.RetryAfterOverBudget = $true }
+            else { $Run | Add-Member -NotePropertyName RetryAfterOverBudget -NotePropertyValue $true -Force }
+        }
         $Run.IsThrottled = $true
         return $false
     }
@@ -369,7 +449,7 @@ function Get-MtDexpoRetryAfterValue {
 function Test-MtDexpoAccessDenied {
     <#
     .SYNOPSIS
-    Returns whether an error means that the account does not administer the site.
+    Returns whether a site read or a built-in check was denied access.
 
     .DESCRIPTION
     The HTTP status in the structure of the error counts first, then the type of the SharePoint error, then its text,
@@ -379,16 +459,22 @@ function Test-MtDexpoAccessDenied {
     [OutputType([bool])]
     param(
         # The error.
-        [Parameter(Mandatory)]
-        [System.Management.Automation.ErrorRecord] $ErrorRecord
+        [Parameter(Mandatory, ParameterSetName = 'Error')]
+        [System.Management.Automation.ErrorRecord] $ErrorRecord,
+
+        # The text when the check did not return an error record.
+        [Parameter(Mandatory, ParameterSetName = 'Message')]
+        [string] $Message
     )
 
+    $pattern = '0x80070005|E_ACCESSDENIED|\(403\)|unauthorized operation|access (is )?denied'
+    if ($PSCmdlet.ParameterSetName -eq 'Message') { return $Message -match $pattern }
     $status = Get-MtDexpoHttpStatus -ErrorRecord $ErrorRecord
     if ($status -eq 403) { return $true }
     if ($status -eq 401) { return $false }
     for ($exception = $ErrorRecord.Exception; $exception; $exception = $exception.InnerException) {
         if ($exception.GetType().Name -match 'Unauthorized' -or [string]$exception.ServerErrorTypeName -match 'Unauthorized') { return $true }
-        if ($exception.Message -match '0x80070005|E_ACCESSDENIED|\(403\)|unauthorized operation|access (is )?denied') { return $true }
+        if ($exception.Message -match $pattern) { return $true }
     }
     $false
 }

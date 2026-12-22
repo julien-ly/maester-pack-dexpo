@@ -48,22 +48,23 @@
     # The state of each count, before they are merged: a count that holds items without any site cannot be explained by
     # the other one.
     $queries = @(foreach ($answer in $everything, $documents) {
-            [pscustomobject]@{ Total = [long]$answer.Total; Sites = @($answer.Sites | Where-Object { $_.Url }).Count; IsPartial = [bool]$answer.IsPartial }
+            $sites = @($answer.Sites | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Url) })
+            [pscustomobject]@{ Sites = $sites; Unlinked = $sites.Count -lt $answer.Sites.Count -or ($answer.Total -gt 0 -and $sites.Count -eq 0) }
         })
     $found = @{}
-    foreach ($site in $everything.Sites) { $found[$site.Url.ToLowerInvariant()] = [pscustomobject]@{ Url = $site.Url; Documents = [long]0; GroupId = $null; LeftOut = $null } }
-    foreach ($site in $documents.Sites) {
+    foreach ($site in $queries[0].Sites) { $found[$site.Url.ToLowerInvariant()] = [pscustomobject]@{ Url = $site.Url; Documents = [long]0; GroupId = $null; LeftOut = $null } }
+    foreach ($site in $queries[1].Sites) {
         $key = $site.Url.ToLowerInvariant()
         if (-not $found.ContainsKey($key)) { $found[$key] = [pscustomobject]@{ Url = $site.Url; Documents = [long]0; GroupId = $null; LeftOut = $null } }
         $found[$key].Documents = $site.Count
     }
     # Each count has its own limit: when the count of documents reached it, a site outside it has an unknown number.
     if ($documents.Sites.Count -ge $MaximumSites) {
-        $counted = @{}; foreach ($site in $documents.Sites) { $counted[$site.Url.ToLowerInvariant()] = $true }
+        $counted = @{}; foreach ($site in $queries[1].Sites) { $counted[$site.Url.ToLowerInvariant()] = $true }
         foreach ($site in $found.Values) { if (-not $counted.ContainsKey($site.Url.ToLowerInvariant())) { $site | Add-Member -NotePropertyName DocumentsKnown -NotePropertyValue $false -Force } }
     }
-    # A partial answer can leave a site out of the count of documents: no document is then not known, not zero.
-    if ($documents.IsPartial) { foreach ($site in $found.Values) { if ($site.Documents -eq 0) { $site | Add-Member -NotePropertyName DocumentsKnown -NotePropertyValue $false -Force } } }
+    # A partial answer or a missing site address can leave documents out of the count for a site.
+    if ($documents.IsPartial -or $queries[1].Unlinked) { foreach ($site in $found.Values) { if ($site.Documents -eq 0) { $site | Add-Member -NotePropertyName DocumentsKnown -NotePropertyValue $false -Force } } }
 
     # The groups the witness was added to by name, which are the only ones that can leave a site out. Read now: a
     # membership can change after the sign-in.
@@ -97,30 +98,67 @@
     # person's OneDrive too. Such a site stays, and cannot lead to a pass.
     $personal = Get-MtDexpoPersonalSitePattern -UserPrincipalName $State.Witness.UserPrincipalName -SharePointUrl $State.SharePointUrl
     $variant = Get-MtDexpoPersonalSitePattern -UserPrincipalName $State.Witness.UserPrincipalName -SharePointUrl $State.SharePointUrl -WithSuffix
-    $large = @{}
+    $ownerReadFailed = $false
+    $privateSizes = @{}
     foreach ($site in $found.Values) {
         if ($site.Url -match $personal) {
-            if (Test-MtDexpoWitnessOneDrive -Url $site.Url -UserPrincipalName $State.Witness.UserPrincipalName -Run $Run) { $site.LeftOut = 'OneDrive' }
+            if (Test-MtDexpoWitnessOneDrive -Url $site.Url -UserPrincipalName $State.Witness.UserPrincipalName -Run $Run -ReadFailed ([ref]$ownerReadFailed)) { $site.LeftOut = 'OneDrive' }
             else { $site | Add-Member -NotePropertyName MaybeWitnessOneDrive -NotePropertyValue $true -Force }
             continue
         }
         if ($site.Url -match $variant) { $site | Add-Member -NotePropertyName MaybeWitnessOneDrive -NotePropertyValue $true -Force; continue }
         if (-not $site.GroupId -or -not $ownGroups.ContainsKey($site.GroupId)) { continue }
-        if (-not $large.ContainsKey($site.GroupId)) { $large[$site.GroupId] = Test-MtDexpoWholeCompanyGroup -GroupId $site.GroupId -WholeCompanyPercent $WholeCompanyPercent -IsHidden:($ownGroups[$site.GroupId].visibility -eq 'HiddenMembership') }
-        if ($large[$site.GroupId] -eq $false) { $site.LeftOut = 'PrivateGroup' }
+        $id = $site.GroupId
+        $hidden = $ownGroups[$id].visibility -eq 'HiddenMembership'
+        if ($null -eq $Run.Groups) {
+            $wide = Test-MtDexpoWholeCompanyGroup -GroupId $id -WholeCompanyPercent $WholeCompanyPercent -IsHidden:$hidden
+        } else {
+            if (-not $privateSizes.ContainsKey($id)) {
+                $known = $Run.Groups[$id]
+                $size = if ($known) { $known.Size } else { (Measure-MtDexpoGroup -GroupId $id -IsHidden:$hidden).Size }
+                $privateSizes[$id] = $size
+            }
+            $wide = if ($privateSizes[$id]) { $privateSizes[$id].Percent -ge $WholeCompanyPercent }
+        }
+        if ($wide -eq $false) { $site.LeftOut = 'PrivateGroup' }
     }
 
     [pscustomobject]@{
         Sites        = @($found.Values | Where-Object { -not $_.LeftOut } | Sort-Object @{ Expression = 'Documents'; Descending = $true }, Url)
         LeftOut      = @($found.Values | Where-Object { $_.LeftOut } | Sort-Object Url)
-        ItemCount    = $everything.Total
+        ItemCount    = [math]::Max([long]$everything.Total, [long]$documents.Total)
+        OwnerReadFailed = $ownerReadFailed
+        PrivateSizes = $privateSizes
         LimitReached = $everything.Sites.Count -ge $MaximumSites -or $documents.Sites.Count -ge $MaximumSites
         IsPartial    = $everything.IsPartial -or $documents.IsPartial
         GroupNote    = $groupNote
-        # A count with items and no site, whatever the other count returns.
-        HasUnlinkedItems = @($queries | Where-Object { $_.Total -gt 0 -and $_.Sites -eq 0 }).Count -gt 0
+        HasUnlinkedItems = $queries[0].Unlinked -or $queries[1].Unlinked
         IsGroupLinkPartial = $isGroupLinkPartial
     }
+}
+
+function Update-MtDexpoFoundThreshold {
+    <#
+    .SYNOPSIS
+    Applies the new threshold to the private group sites already found, without a new search or group count.
+    #>
+    [CmdletBinding()]
+    param(
+        # The results kept for this run, with the new threshold.
+        [Parameter(Mandatory)]
+        [object] $Run
+    )
+
+    $found = $Run.Found
+    if (-not $found.PrivateSizes) { return }
+    $sites = @($found.Sites) + @($found.LeftOut)
+    foreach ($site in $sites) {
+        if (-not $site.GroupId -or $site.LeftOut -in 'OneDrive', 'Owned') { continue }
+        $size = $found.PrivateSizes[$site.GroupId]
+        if ($size) { $site.LeftOut = if ($size.Percent -lt $Run.WholeCompanyPercent) { 'PrivateGroup' } }
+    }
+    $found.Sites = @($sites | Where-Object { -not $_.LeftOut } | Sort-Object @{ Expression = 'Documents'; Descending = $true }, Url)
+    $found.LeftOut = @($sites | Where-Object { $_.LeftOut } | Sort-Object Url)
 }
 
 function Test-MtDexpoWitnessOneDrive {
@@ -148,14 +186,23 @@ function Test-MtDexpoWitnessOneDrive {
         # The results kept for this run.
         [Parameter()]
         [AllowNull()]
-        [object] $Run
+        [object] $Run,
+
+        # Distinguish a failed read from a different owner.
+        [Parameter()]
+        [ref] $ReadFailed
     )
 
     if (-not $Run -or -not $Run.SharePoint) { return $false }
     try {
-        Assert-MtDexpoSharePointGo -Run $Run
-        $site = Get-SPOSite -Identity $Url -ErrorAction Stop
+        for ($attempt = 1; ; $attempt++) {
+            Assert-MtDexpoSharePointGo -Run $Run
+            try { $site = Get-SPOSite -Identity $Url -ErrorAction Stop; break } catch {
+                if (-not (Wait-MtDexpoThrottle -ErrorRecord $_ -Run $Run -Attempt $attempt)) { throw }
+            }
+        }
     } catch {
+        if ($ReadFailed) { $ReadFailed.Value = $true }
         Write-Verbose "The owner of a OneDrive was not read: $($_.Exception.Message)"
         return $false
     }

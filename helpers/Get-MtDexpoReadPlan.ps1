@@ -39,7 +39,7 @@
 function Get-MtDexpoStop {
     <#
     .SYNOPSIS
-    Returns why a site is not asked for: OverLimit, OverAttempts or Throttled. Returns nothing when it can be.
+    Returns why a site is not asked for: OverLimit, OverAttempts, Reserved or Throttled. Returns nothing when it can be.
 
     .DESCRIPTION
     Two limits, because a refusal is much faster than a read:
@@ -68,8 +68,9 @@ function Get-MtDexpoStop {
     if ($Run.IsThrottled) { return 'Throttled' }
     $null = Get-MtDexpoReadPlan -Run $Run
     $kept = if ($Run.OwnLeft.ContainsKey($Key)) { 0 } else { $Run.OwnLeft.Count }
-    if ($Run.SitesRead + $kept -ge $Run.MaximumSites) { return 'OverLimit' }
-    if ($Run.SitesAsked + $kept -ge $Run.MaximumSiteAttempts) { return 'OverAttempts' }
+    if ($Run.SitesRead -ge $Run.MaximumSites) { return 'OverLimit' }
+    if ($Run.SitesAsked -ge $Run.MaximumSiteAttempts) { return 'OverAttempts' }
+    if ($Run.SitesRead + $kept -ge $Run.MaximumSites -or $Run.SitesAsked + $kept -ge $Run.MaximumSiteAttempts) { return 'Reserved' }
 }
 
 function Get-MtDexpoOwnSite {
@@ -158,5 +159,5 @@ function Assert-MtDexpoSharePointGo {
         [object] $Run
     )
 
-    if ($Run -and $Run.IsThrottled) { throw 'SharePoint was not asked: earlier in this run, it kept asking the pack to slow down, beyond the waits the pack allows.' }
+    if ($Run -and $Run.IsThrottled) { throw "SharePoint was not asked. $(Get-MtDexpoThrottleNote -Run $Run)" }
 }

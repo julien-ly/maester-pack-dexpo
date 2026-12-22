@@ -10,8 +10,8 @@ The test reads them from the same settings, with `CoreDefaultLinkToExistingAcces
 
 #### How to read the result
 
-- **Passed**: the default link goes to specific people, and the four newer settings were read and point to the same link.
-- **Failed**: the default link is wider, or `DefaultSharingLinkType` is `None`. The result shows its value.
+- **Passed**: `DefaultSharingLinkType` is `Direct` and the comparison confirms the same link for both services.
+- **Failed**: `DefaultSharingLinkType` is `Internal` or `AnonymousAccess` and both comparisons agree with it.
 - **Investigate**, two cases, each per service, SharePoint sites and OneDrive:
   - **a difference**: a newer setting is set and points to another link than `DefaultSharingLinkType`, or makes the
     default a link for the people who already have access. The conclusion of the Maester check is then not shown: it
@@ -20,7 +20,9 @@ The test reads them from the same settings, with `CoreDefaultLinkToExistingAcces
     is `None`, which selects no fixed link. This is not a difference.
 
   Check in the SharePoint admin center which link people get.
-- **Skipped**: Maester is not connected to SharePoint Online through PnP.PowerShell. See below.
+- **Skipped**: Maester has no SharePoint Online connection through PnP.PowerShell, the read was refused or the
+  connection could not be verified against Microsoft Graph. When Graph is connected, also connect
+  `DEXPO.SharePointAdmin` or `DEXPO.Witness` so the pack can verify that the tenant is the same. See below.
 
 | Value of `DefaultSharingLinkType` | In the SharePoint admin center | Who can open the link |
 | --- | --- | --- |
@@ -29,8 +31,9 @@ The test reads them from the same settings, with `CoreDefaultLinkToExistingAcces
 | `AnonymousAccess` | Anyone with the link | Anyone who has the link |
 | `None` | The widest link that the other sharing settings allow | Depends on those settings |
 
-A newer setting that is `Uninitialized` is not set, and points to no link. When PnP.PowerShell does not return the newer
-settings, the result says so, and only `DefaultSharingLinkType` is read.
+When a service's scope is `Uninitialized` and its link to existing access is off, the pack assumes
+`DefaultSharingLinkType` applies to that service. Check the default in the SharePoint admin center. When PnP.PowerShell
+does not return the newer settings, the result says so.
 
 The Maester check `CIS.M365.7.2.7` reads the same setting and accepts `Internal` too. It can pass while this test fails.
 

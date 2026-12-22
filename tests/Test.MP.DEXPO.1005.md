@@ -20,8 +20,9 @@ label. It changes nothing.
 
 #### What it does not show
 
-**Not read in full**: Security & Compliance did not return a property, a value of `ExchangeLocation` is neither the
-documented All nor an account, or a label of the policy matches two labels of the tenant. Such a policy never passes.
+**Not read in full**: Security & Compliance did not return a required property, a policy entry matches no label or more
+than one, or `ModernGroupLocationException` contains values. This also applies when `ExchangeLocation` contains All
+alongside other values or a value the pack cannot read as All or an account. Such a policy never passes.
 
 **How many people a group holds.** In the table, a group counts as one, and it can be in the same column as the accounts.
 

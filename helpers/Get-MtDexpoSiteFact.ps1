@@ -13,8 +13,8 @@
     owner. Only On is ever written: the SharePoint Online module gives the same answer when the setting is off and when
     SharePoint does not return it.
 
-    Returns Owner, People (the owners that are people, so that a result can record them), Label, LastChange, Rcd (On, or
-    empty), Signals and Level.
+    Returns Owner, People (the owners that are people, so that a result can record them), Label, LastChange, Rcd,
+    Rac, InformationBarriersMode, DetailsRead, Signals and Level. Access restrictions can override a permission.
 
     .LINK
     https://learn.microsoft.com/sharepoint/restricted-content-discovery
@@ -75,12 +75,26 @@
     }
     if ($label -eq 'None') { $signals.Add('no label') }
     $rcd = if ($FromList -or -not $detail) { 'Not read' } elseif ($detail -and $detail.RestrictContentOrgWideSearch -eq $true) { 'On' } else { '' }
+    $rac = switch ([string]$detail.RestrictedAccessControl) {
+        'True' { 'On' }
+        'False' { 'Off' }
+        default { 'Not read' }
+    }
+    $mode = if ($detail -and $detail.PSObject.Properties['InformationBarriersMode']) { $detail.InformationBarriersMode }
+    $barriers = if ($null -eq $mode) {
+        'Not read'
+    } elseif ($mode -is [string] -and $mode.Length -eq 0) {
+        'Not set'
+    } else {
+        [string]$mode
+    }
 
     $lastChange = if ($entry -and $entry.LastChange) { $entry.LastChange.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) } else { 'Not read' }
     if ($entry -and $entry.LastChange -and $entry.LastChange -lt [datetime]::UtcNow.AddDays(-$StaleDays)) { $signals.Add("no change for $StaleDays days") }
 
     $fact = [pscustomobject]@{
         Owner = $owner.Text; People = $owner.People; OwnerState = $owner.State; Label = $label; LastChange = $lastChange; Rcd = $rcd; RcdCause = $(if ($rcd -eq 'Not read') { if ($FromList -or $Run.IsThrottled) { 'Limit' } else { 'DetailsUnavailable' } })
+        Rac = $rac; InformationBarriersMode = $barriers; DetailsRead = [bool]$detail
         BaseSignals = $signals.ToArray(); Signals = @(); Level = 'Low'; StaleDays = $StaleDays; OpeningStatus = $status
     }
     Update-MtDexpoSiteSignal -Fact $fact -Opening $opening -Status $status
@@ -303,23 +317,56 @@ function Get-MtDexpoSiteReason {
 
     $entry = $Run.Catalog[(Get-MtDexpoSiteKey -Url $Url)]
     $opening = if ($entry) { Get-MtDexpoSiteOpening -Url $entry.Url -Run $Run } else { $null }
-    if ($opening -and $opening.Openings.Count -gt 0) { return @($opening.Openings | ForEach-Object { Format-MtDexpoOpening -Opening $_ }) -join '; ' }
-    # An entry that could see the items, and that was not identified, comes before a right that shows nothing.
-    if ($opening -and $opening.Status -eq 'Read' -and $opening.Unknown.Count -gt 0) { return 'Unresolved permission: an entry of its permissions was not identified' }
-    if ($opening -and $opening.Below.Count -gt 0) { return Format-MtDexpoBelow -Below $opening.Below }
-    if ($opening -and $opening.NoItems.Count -gt 0) { return Format-MtDexpoBelow -Below $opening.NoItems -NoItems }
+    if ($opening -and $opening.Status -eq 'Read') {
+        $reason = @(
+            if ($opening.Openings.Count -gt 0) { $opening.Openings | ForEach-Object { Format-MtDexpoOpening -Opening $_ } }
+            if ($opening.Unknown.Count -gt 0) { Format-MtDexpoUnknown -Opening $opening }
+            if ($opening.Openings.Count -eq 0 -and $opening.Unknown.Count -eq 0) {
+                if ($opening.Below.Count -gt 0) { Format-MtDexpoBelow -Below $opening.Below }
+                elseif ($opening.NoItems.Count -gt 0) { Format-MtDexpoBelow -Below $opening.NoItems -NoItems }
+            }
+            if ($opening.UnknownLimited.Count -gt 0) { 'Unresolved permission without View Items' }
+        )
+        if ($reason.Count) { return $reason -join '; ' }
+        return 'Not explained: the permissions of the site do not open it to the whole company'
+    }
 
     if (Test-MtDexpoPublicSite -Entry $entry -Run $Run) { return Format-MtDexpoPublicSite -Access (Get-MtDexpoWitnessAccess -Entry $entry -Run $Run) }
     if (-not $entry) { return $(if (([uri]$Url).Host -like '*-my.sharepoint.com') { 'Not read: OneDrive ownership was not verified' } else { 'Not read: SharePoint administration does not list this site' }) }
-    switch ($opening.Status) {
-        'Read' { if ($opening.Unknown.Count -gt 0) { 'Unresolved permission: an entry of its permissions was not identified' } else { 'Not explained: the permissions of the site do not open it to the whole company' } }
+    $reason = switch ($opening.Status) {
         'Closed' { 'Not read: the site is locked with no access, or archived' }
         'OverLimit' { "Not read: over the limit of $($Run.MaximumSites) sites read" }
         'OverAttempts' { "Not read: over the limit of $($Run.MaximumSiteAttempts) attempts" }
+        'Reserved' { 'Not read: the remaining places are reserved for sites you administer' }
         'Throttled' { 'Not read: SharePoint asked to slow down' }
         'AccessDenied' { "Not read: SharePoint refused it, most likely because you don't administer this site" }
-        default { 'Not read: SharePoint returned an error' }
+        'NoAnswer' { 'Not read: no answer from SharePoint before the timeout' }
+        'SessionEnded' { 'Not read: the SharePoint session ended (HTTP 401)' }
+        default { 'Not read: the permission read failed' }
     }
+    if (Test-MtDexpoPublicSite -Entry $entry -Run $Run -UnknownVisibility) { $reason += '. Microsoft 365 group visibility unknown' }
+    $reason
+}
+
+function Format-MtDexpoUnknown {
+    <#
+    .SYNOPSIS
+    Says what remains unknown about rights that include View Items.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        # The result of the permission read.
+        [Parameter(Mandatory)]
+        [object] $Opening
+    )
+
+    $reasons = @(
+        if ($Opening.Unknown.Count -gt $Opening.SizeNotRead.Count + $Opening.Deleted.Count) { 'an entry of its permissions was not identified' }
+        if ($Opening.SizeNotRead.Count) { 'a group was identified but its size was not read' }
+        if ($Opening.Deleted.Count) { 'an object is no longer in the directory' }
+    )
+    if ($reasons.Count) { "Unresolved permission: $($reasons -join '; ')" }
 }
 
 function Format-MtDexpoOpening {
@@ -359,7 +406,7 @@ function Format-MtDexpoBelow {
         [switch] $NoItems
     )
 
-    "$(if ($NoItems) { "A right that doesn't show the items of the site" } else { 'Shared below the site level' }): $(@($Below | ForEach-Object { "$($_.Name) ($(if ($null -ne $_.Share) { "$([math]::Floor($_.Share))% of the active members; " })$(Format-MtDexpoRight -Entry $_))" }) -join ', ')"
+    "$(if ($NoItems) { "A right that doesn't show the items of the site" } else { 'Shared below the site level' }): $(@($Below | ForEach-Object { "$($_.Name)$(if ($_.SiteGroup) { " in $($_.SiteGroup)" } else { ' given directly' }) ($(if ($null -ne $_.Share) { "$([math]::Floor($_.Share))% of the active members; " })$(Format-MtDexpoRight -Entry $_))" }) -join ', ')"
 }
 
 function Format-MtDexpoRight {

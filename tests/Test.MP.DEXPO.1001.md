@@ -12,29 +12,42 @@ back. It reads no file, and the result shows no file name.
 - **Investigate, with Restricted SharePoint Search on**: the search covers a part of the sites only. See below.
 - **Investigate, with no site found**: the answer was partial, it counted items without a site, or SharePoint did not say
   that Restricted SharePoint Search is off. Without `DEXPO.SharePointAdmin`, this mode is not read.
+  The test also returns **Investigate** if it left out a private group site using membership read only at sign-in.
+  If that list did not exclude any sites, the result only adds a note.
 - **Passed**: the witness finds no site beyond its own OneDrive, the private Microsoft 365 groups with assigned
   membership that it was added to and, when SharePoint Online is connected, the sites whose owner in the list of sites
   is the witness, the answer was complete, and SharePoint said that Restricted SharePoint Search is off. This does not
   prove that nothing is open.
+- **Error**: a missing search count (`TotalRows`) leaves the number of items unknown. If the pack cannot get a token
+  for the witness, run the test again. If the problem persists, reconnect `DEXPO.Witness`.
 - **Skipped**: the witness is not connected.
 
 The counts are approximate. They say what Microsoft Search returns to this account, not what Copilot answers.
 One witness only represents the groups it belongs to: an employee of another department can find something else.
 
-#### Why a site is open
+**Unknown** means the document count reached its limit before this site, the answer was partial, or the search
+returned documents without a site address. A blank site address cannot identify a site. If SharePoint does not
+confirm the OneDrive owner, the site stays in the result. The pack retries a throttled owner read within the same
+waiting budget as the other SharePoint reads.
+
+#### What the permissions show
 
 When SharePoint Online is connected too (`DEXPO.SharePointAdmin`), the result adds the account of the owner, the label
-and the last change of each site, and the reason it is open, from the surest to the least sure:
+and the last change of each site. Restricted access control and information barriers can limit access even when
+site permissions allow it. If the pack cannot read Microsoft 365 groups, it says so and cannot identify sites
+that belong to public groups from that list. Here is how to read the reasons in the table.
 
 | Reason | Where it comes from |
 | --- | --- |
-| Everyone, Everyone except external users, or a group that holds the share set by `Dexpo.WholeCompanyPercent`, can see the items of the site, through a site group or directly | Read on the site |
+| Everyone, Everyone except external users, or a group that holds the share set by `Dexpo.WholeCompanyPercent`, has permission to view items, through a site group or directly | Read on the site |
 | Shared below the site level | That group has Limited Access on the site, which SharePoint gives when a file, a folder or a list in it is shared |
 | A right that doesn't show the items of the site | That group has another right that does not show the items of the site. Nothing says that something is shared |
 | Its Microsoft 365 group is public, which opens the site by default | Deduced from the group, when the permissions of the site were not read. The text says whether the witness confirms it: see below |
 | Not explained | The permissions of the site were read, and no such group has a right |
-| Unresolved permission | The permissions of the site were read, but an entry was not identified: whether such a group has a right is not known |
-| Not read | SharePoint refused it, most likely because you do not administer the site, a limit of sites was reached, or SharePoint asked to slow down |
+| Unresolved permission | An entry could not be identified, a group size was unavailable, or an object is no longer in the directory. The reason says which. |
+| Unresolved permission without View Items | This entry does not grant the right to view items |
+| Not read | SharePoint refused the read, the pack reserved the remaining places for sites you administer, a limit was reached, or SharePoint asked to slow down |
+| Microsoft 365 group visibility unknown | The group was listed without its visibility. The pack cannot tell whether it is public. |
 
 **"Not confirmed"** stands before the reason "Its Microsoft 365 group is public" when the witness is a member or an
 owner of the group: it then finds the content of the site because of the group, and this says nothing about the other
@@ -57,7 +70,7 @@ Restricted SharePoint Search limits organization-wide search, and Copilot, to th
 sites associated with a hub site on that list, which do not count in the 100, and what each person already uses
 ([Restricted SharePoint Search](https://learn.microsoft.com/sharepoint/restricted-sharepoint-search#how-does-restricted-sharepoint-search-work)). Whether the search API that this test calls applies this mode is not documented. It hides
 what is open underneath. When SharePoint Online is connected (`DEXPO.SharePointAdmin`), the test reads this setting once
-and says when it is on. It never passes then. `MP.DEXPO.1002` shows what the permissions open, whatever this mode does.
+and says when it is on. It never passes then. When it runs, `MP.DEXPO.1002` shows what the permissions open, whatever this mode does.
 
 Microsoft is retiring it: it can no longer be turned on since July 31, 2026. The day it is turned off, people find more
 through search, and through Copilot. Run the test again then.
@@ -67,7 +80,8 @@ through search, and through Copilot. Run the test again then.
 An employee usually finds at least a page. When the witness finds nothing, check that search works for this account
 before you read it as a good result:
 
-- **License**: SharePoint is active in the license of the account.
+- **License**: the test reads the SharePoint plan again because it can change after sign-in. If the read fails,
+  check the plan in Microsoft 365.
 - **Restricted SharePoint Search**: when it is on in the tenant, it keeps most sites out of search. The result says
   whether it is, when SharePoint Online is connected.
 - **Index**: content that the account can open has been indexed. A recent site or a recent right may not be in it yet.

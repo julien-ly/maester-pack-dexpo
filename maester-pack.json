@@ -4,7 +4,7 @@
   "Guid": "8055937b-74a7-45ba-bd06-bbbc8d6b0eec",
   "Name": "Copilot data exposure",
   "Description": "Technical evidence of what is already open inside a tenant before Microsoft 365 Copilot is deployed: what Microsoft Search returns to an ordinary employee, and why. Read-only. It does not predict what Copilot answers. Not made by Microsoft.",
-  "Version": "0.1.0",
+  "Version": "0.1.1",
   "Publisher": "julien-ly",
   "License": "MIT",
   "Homepage": "https://github.com/julien-ly/maester-pack-dexpo",

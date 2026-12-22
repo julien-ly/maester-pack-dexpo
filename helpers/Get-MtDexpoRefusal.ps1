@@ -14,10 +14,14 @@
         [Parameter(Mandatory)]
         [ValidateSet('MissingSetting', 'GraphNotConnected', 'CloudNotSupported', 'LibraryNotFound', 'WitnessNotFound', 'WitnessIsGuest',
             'WitnessIsAuditor', 'WitnessHasRole', 'WitnessCanJoinRoleGroup', 'WitnessCanOwnRoleGroup', 'WitnessHasNoLicense', 'ApplicationNotReady', 'ConsentMissing', 'ConsentForEveryone', 'ConsentForAnotherAccount', 'AddressNotRead',
-            'AddressNotValid', 'CheckNotRead', 'SignInFailed', 'WrongAccount', 'ScopeMissing', 'AdminUrlMissing', 'AdminUrlNotValid',
+            'AddressNotValid', 'CheckNotRead', 'WitnessToken', 'SignInFailed', 'WrongAccount', 'ScopeMissing', 'AdminUrlMissing', 'AdminUrlNotValid',
             'SharePointNeedsGraph', 'SharePointCloudNotSupported', 'SharePointModuleMissing', 'SharePointModuleOld', 'SharePointModuleProxy', 'OtherSharePointSession',
             'SharePointSignInFailed', 'SharePointSessionNotRead', 'WrongSharePointTenant')]
-        [string] $Reason
+        [string] $Reason,
+
+        # Only the category of a failed Graph read can appear in the refusal.
+        [Parameter()]
+        [object] $ErrorRecord
     )
 
     switch ($Reason) {
@@ -38,7 +42,8 @@
         'ConsentForAnotherAccount' { 'The application is consented for an account other than the witness. Consent it for the witness alone.' }
         'AddressNotRead' { 'The SharePoint address could not be read. Add SharePointUrl to the DEXPO.Witness settings.' }
         'AddressNotValid' { 'SharePointUrl must look like https://contoso.sharepoint.com. Nothing was requested.' }
-        'CheckNotRead' { 'The witness could not be checked: Graph refused a read. Nothing was requested.' }
+        'CheckNotRead' { "A Graph read failed ($(Get-MtDexpoErrorCategory -ErrorRecord $ErrorRecord)). The witness could not be checked." }
+        'WitnessToken' { 'The pack could not get a token for the witness. Try again. If the problem persists, reconnect DEXPO.Witness.' }
         'SignInFailed' { 'The witness did not sign in, or the sign-in was refused. Run Connect-Maester -Verbose for the reason.' }
         'WrongAccount' { 'The account that signed in is not the witness. Open the address in a private window.' }
         'ScopeMissing' { 'The witness signed in without Sites.Search.All. Check the consent of the application.' }

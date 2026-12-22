@@ -74,12 +74,12 @@
       {
         "Name": "Dexpo.MaximumSites",
         "Default": "200",
-        "Text": "How many sites have their permissions read in one run, from 1 to 10000. A refused site does not count. MP.DEXPO.1001 and 1002 read it. The sites you administer for sure come first in the reads, not in the tables. 200 sites take about 2 minutes at the speed observed in a small lab."
+        "Text": "Sites whose permissions are read per run, from 1 to 10000. Refused sites do not count. MP.DEXPO.1002 starts with sites you administer for sure. If MP.DEXPO.1001 runs first, it reserves places for them in both limits. Allow about 2 minutes for 200 sites at the speed observed in a small lab."
       },
       {
         "Name": "Dexpo.MaximumSiteAttempts",
         "Default": "2000",
-        "Text": "How many sites SharePoint is asked for their permissions in one run, the refused ones included, from 1 to 100000. MP.DEXPO.1001 and 1002 read it. The result says when it is reached. When SharePoint asks to slow down, the pack waits, then stops."
+        "Text": "How many sites SharePoint is asked for their permissions in one run, the refused ones included, from 1 to 100000. MP.DEXPO.1001 and 1002 read it. The result says when it is reached. A wait beyond the 10-minute budget stops requests immediately."
       },
       {
         "Name": "Dexpo.StaleDays",

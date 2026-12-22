@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1
+
+- Refresh cached readings when a test runs on its own. Keep site permissions and group sizes when the witness
+  session changes or a test uses a different threshold. Try to renew an expired witness session.
+- Prevent a pass based on missing witness memberships or on a private site excluded using stale memberships.
+  Skip the site test when its SharePoint connection cannot be verified.
+- Distinguish unread permissions, unknown group sizes and missing directory objects. Report unidentified entries
+  without View Items separately. Distinguish direct shares below the site level from shares through each site group.
+- Show restricted access control and information barriers alongside Restricted Content Discovery. Distinguish
+  search results from permission grants and unknown counts from zero in test results and on the Exposed sites page.
+- Clarify incomplete searches, unavailable licenses, service errors and retry limits. Keep sign-in error details
+  out of results. Explain when the default link check needs another connection.
+- Correct the guidance for public groups, sensitivity labels, DLP, the default link and the order of site reads.
+
 ## 0.1.0
 
 First release: eight tests that give technical evidence of what is already open inside a tenant, before Microsoft 365

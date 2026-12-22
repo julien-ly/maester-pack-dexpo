@@ -63,6 +63,7 @@
     $answer = Invoke-MtDexpoRequest -State $State -Address $address -Run $Run
     $result = $answer.PrimaryQueryResult
     if (-not $result -or -not $result.RelevantResults) { throw 'Microsoft Search returned an answer without results.' }
+    if ($null -eq $result.RelevantResults.TotalRows) { throw 'Microsoft Search did not return a count (TotalRows).' }
 
     $rows = foreach ($row in @($result.RelevantResults.Table.Rows | Where-Object { $_ })) {
         $cells = @{}
@@ -110,7 +111,12 @@ function Invoke-MtDexpoRequest {
     if (-not $Run) { $Run = @{ IsThrottled = $false; WaitedSeconds = 0 } }
     for ($attempt = 1; ; $attempt++) {
         Assert-MtDexpoSharePointGo -Run $Run
-        $token = Get-MtDexpoWitnessToken -State $State
+        try { $token = Get-MtDexpoWitnessToken -State $State } catch {
+            Write-Verbose "The witness token could not be obtained for the search: $($_.Exception.GetBaseException().Message)"
+            $failure = [InvalidOperationException]::new((Get-MtDexpoRefusal -Reason 'WitnessToken'))
+            $failure.Data['DexpoWitnessToken'] = $true
+            throw $failure
+        }
         $headers = @{ Authorization = "Bearer $($token.AccessToken)"; Accept = 'application/json;odata=nometadata' }
         try {
             # No redirection: the token goes to this address and to no other.
@@ -118,7 +124,7 @@ function Invoke-MtDexpoRequest {
         } catch {
             $status = [int](Get-MtDexpoHttpStatus -ErrorRecord $_)
             if ($status -in 429, 503 -and (Wait-MtDexpoThrottle -ErrorRecord $_ -Run $Run -Attempt $attempt)) { continue }
-            if ($status -in 429, 503) { throw "Microsoft Search did not answer the witness (HTTP $status): SharePoint kept asking the pack to slow down, even after the waits it requested, so the pack stopped asking." }
+            if ($status -in 429, 503) { throw "Microsoft Search did not answer the witness (HTTP $status). $(Get-MtDexpoThrottleNote -Run $Run)" }
             # The message of the error stays out of the result: it can hold an address or an account.
             throw "Microsoft Search did not answer the witness ($(Get-MtDexpoErrorCategory -ErrorRecord $_))."
         }

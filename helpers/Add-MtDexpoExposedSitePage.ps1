@@ -6,7 +6,7 @@
 
     .DESCRIPTION
     The results of MP.DEXPO.1001 and 1002 show the first 25 sites. This page lists them all, once each, with what both
-    tests know: how many documents the witness finds, why the site is open, whether Restricted Content Discovery is on, its
+    tests know: how many documents the witness finds, what permissions and access restrictions the site has, its
     signals, owner, label and last change.
 
     MP.DEXPO.1002 adds it. When SharePoint is not connected, MP.DEXPO.1001 does, with the documents only. The page holds
@@ -53,12 +53,19 @@ function Get-MtDexpoExposedSite {
     $sites = @{}
     if ($Run.Found) { foreach ($site in $Run.Found.Sites) { $sites[(Get-MtDexpoSiteKey -Url $site.Url)] = [pscustomobject]@{ Url = $site.Url; Documents = [long]$site.Documents; DocumentsKnown = -not ($site.PSObject.Properties['DocumentsKnown'] -and $site.DocumentsKnown -eq $false); IsFound = $true } } }
     foreach ($key in @($Run.Openings.Keys)) {
-        if (($Run.Openings[$key].Openings.Count -eq 0 -and $Run.Openings[$key].Below.Count -eq 0) -or $sites.ContainsKey($key)) { continue }
+        if (($Run.Openings[$key].Openings.Count -eq 0 -and $Run.Openings[$key].Below.Count -eq 0 -and $Run.Openings[$key].Unknown.Count -eq 0) -or $sites.ContainsKey($key)) { continue }
         $sites[$key] = [pscustomobject]@{ Url = $Run.Catalog[$key].Url; Documents = [long]0; IsFound = $false }
     }
     $public = @{}
-    if ($Run.Catalog) { foreach ($key in @($Run.Catalog.Keys)) { if (Test-MtDexpoPublicSite -Entry $Run.Catalog[$key] -Run $Run) { $public[$key] = $true } } }
-    foreach ($key in $public.Keys) { if (-not $sites.ContainsKey($key)) { $sites[$key] = [pscustomobject]@{ Url = $Run.Catalog[$key].Url; Documents = [long]0; IsFound = $false } } }
+    $unknown = @{}
+    if ($Run.Catalog) {
+        foreach ($key in $Run.Catalog.Keys) {
+            if (Test-MtDexpoPublicSite -Entry $Run.Catalog[$key] -Run $Run) { $public[$key] = $true }
+            elseif (Test-MtDexpoPublicSite -Entry $Run.Catalog[$key] -Run $Run -UnknownVisibility) { $unknown[$key] = $true }
+        }
+    }
+    foreach ($key in @($public.Keys) + @($unknown.Keys)) { if (-not $sites.ContainsKey($key)) { $sites[$key] = [pscustomobject]@{ Url = $Run.Catalog[$key].Url; Documents = [long]0; IsFound = $false } } }
+    $searchComplete = $Run.Found -and -not $Run.Found.IsPartial -and -not $Run.Found.LimitReached
 
     $leftOut = @(if ($Run.Found) { $Run.Found.LeftOut | Where-Object { $_.Url } | ForEach-Object { Get-MtDexpoSiteKey -Url $_.Url } })
     $rows = foreach ($site in $sites.Values) {
@@ -72,7 +79,7 @@ function Get-MtDexpoExposedSite {
             $opening = $Run.Openings[$key]
             # A site over the limit has no result of its own, and is not read one by one.
             $fact = Get-MtDexpoSiteFact -Url $site.Url -Run $Run -StaleDays $StaleDays -FromList:(-not $site.IsFound -and -not $isLeftOut -and (Test-MtDexpoFromList -Url $site.Url -Run $Run))
-            $reason += Format-MtDexpoNotFound -IsOpen ($public.ContainsKey($key) -or ($opening -and $opening.Openings.Count -gt 0)) -IsSearched ([bool]$Run.Found) -IsFound ($site.IsFound -or $isLeftOut) -Fact $fact
+            $reason += Format-MtDexpoNotFound -IsOpen ($public.ContainsKey($key) -or ($opening -and $opening.Openings.Count -gt 0)) -IsSearched $searchComplete -IsFound ($site.IsFound -or $isLeftOut) -Fact $fact
         }
         [pscustomobject]@{ Url = $site.Url; Documents = $site.Documents; DocumentsKnown = $site.DocumentsKnown -ne $false; IsFound = $site.IsFound; IsLeftOut = $isLeftOut; IsPublic = $public.ContainsKey($key); IsFoundOpen = $public.ContainsKey($key) -and (Get-MtDexpoWitnessAccess -Entry $Run.Catalog[$key] -Run $Run) -eq 'Found'; Reason = $reason; Fact = $fact; Order = if ($fact) { (-@($fact.Signals).Count) } else { 0 } }
     }
@@ -104,6 +111,8 @@ function ConvertTo-MtDexpoExposedSiteHtml {
     $hasReason = [bool]$Run.Catalog
     $hasSearch = [bool]$Run.Found
     $found = @($Row | Where-Object IsFound).Count
+    $read = @($Run.Openings.Values | Where-Object Status -EQ 'Read')
+    $unresolved = @($read | Where-Object { $_.Unknown.Count -and -not $_.Openings.Count }).Count
     $openRows = if ($hasReason) { @($Row | Where-Object { $Run.Openings[(Get-MtDexpoSiteKey -Url $_.Url)].Openings.Count -gt 0 }) } else { @() }
     $open = $openRows.Count
     $byGroup = @($openRows | Where-Object { @($Run.Openings[(Get-MtDexpoSiteKey -Url $_.Url)].Openings | Where-Object { $_.Kind -in 'Everyone', 'EveryoneExceptExternal' }).Count -eq 0 }).Count
@@ -116,16 +125,22 @@ function ConvertTo-MtDexpoExposedSiteHtml {
     $facts = @(
         if ($NotReadText) { "<li><b>$(ConvertTo-MtDexpoHtmlText -Text $NotReadText)</b></li>" }
         if ($hasSearch) { "<li><b>$found</b> found by the witness with Microsoft Search. The number of documents is an order of magnitude.</li>" }
-        if ($hasReason) { "<li><b>$open</b> $openText, read in the permissions of the site.</li>" }
+        if ($hasReason -and $read.Count -eq 0) { '<li>No site permissions were read.</li>' }
+        elseif ($hasReason) {
+            "<li>Sites with permissions read: <b>$($read.Count)</b>. Of these, <b>$open</b> $openText by their permissions.</li>"
+            if ($unresolved) { "<li>Sites where an unresolved permission could still grant access: <b>$unresolved</b>.</li>" }
+        }
         if ($public.Count -gt 0) { "<li>$((Format-MtDexpoPublicCount -Found $witnessFound -Unconfirmed ($public.Count - $witnessFound) -IsMore:($open -gt 0)) -replace '^\d+', '<b>$0</b>')</li>" }
-        if ($below) { "<li><b>$below</b> not open, with something shared with $(Format-MtDexpoWideHolder -Entry @($Row | ForEach-Object { $Run.Openings[(Get-MtDexpoSiteKey -Url $_.Url)] } | Where-Object { $_ -and $_.Openings.Count -eq 0 } | ForEach-Object { $_.Below }) -WholeCompanyPercent $Run.WholeCompanyPercent) below the site level.</li>" }
+        if ($below) { "<li><b>$below</b> with something shared with $(Format-MtDexpoWideHolder -Entry @($Row | ForEach-Object { $Run.Openings[(Get-MtDexpoSiteKey -Url $_.Url)] } | Where-Object { $_ -and $_.Openings.Count -eq 0 } | ForEach-Object { $_.Below }) -WholeCompanyPercent $Run.WholeCompanyPercent) below the site level.</li>" }
         if ($hasSearch -and $Run.Found.LeftOut.Count -gt 0) { "<li>Sites of the witness that are left out: $($Run.Found.LeftOut.Count).</li>" }
-        if ($hasReason) { '<li>RCD is Restricted Content Discovery. On a site that has it, Microsoft leaves the content out of organization-wide search and of Copilot, but not out of a search started from the site, nor out of a document already open. Permissions stay the same. An empty cell means not turned on, or not returned by SharePoint. Not read means that a limit was reached first, or that SharePoint asked to slow down, or that the details of the site were unavailable.</li>' }
+        if ($hasReason) { '<li>RCD is Restricted Content Discovery. On a site that has it, Microsoft leaves the content out of organization-wide search and of Copilot, but not out of a search started from the site, nor out of a document already open. Permissions stay the same. An empty RCD cell means not turned on, or not returned by SharePoint. Not read means that a limit was reached first, or that SharePoint asked to slow down, or that the details of the site were unavailable.</li>'
+            '<li>RAC is restricted access control. It and information barriers can restrict access even when a permission grants it. Not read means the setting was unavailable. Not set means SharePoint returned an empty string for the information barriers mode.</li>' }
     )
     $limit = if ($hasReason) { 'Not read: sharing links, subsites that have permissions of their own, and OneDrive. A site that is not listed can still be open in one of these ways.' }
+    elseif ($Run.SharePoint) { 'The list of sites was unavailable, so the page shows only search results.' }
     else { 'SharePoint Online was not connected, so the page does not say why a site is open.' }
 
-    $head = @('Site') + @(if ($hasSearch) { 'Documents found by the witness' }) + @(if ($hasReason) { 'Why it is open', 'RCD', 'Signals', 'Owner', 'Label', 'Last change' })
+    $head = @('Site') + @(if ($hasSearch) { 'Documents found by the witness' }) + @(if ($hasReason) { 'What the permissions show', 'RCD', 'RAC', 'Information barriers mode', 'Signals', 'Owner', 'Label', 'Last change' })
     $lines = foreach ($item in $Row) {
         $cells = @("<th scope=`"row`">$(ConvertTo-MtDexpoHtmlText -Text (Get-MtDexpoSitePath -Url $item.Url))</th>")
         if ($hasSearch) {
@@ -134,8 +149,8 @@ function ConvertTo-MtDexpoExposedSiteHtml {
             $cells += "<td class=`"number`">$amount</td>"
         }
         if ($hasReason) {
-            $signals = if ($item.Fact.Signals.Count -gt 0) { @($item.Fact.Signals | ForEach-Object { "<span class=`"signal`">$(ConvertTo-MtDexpoHtmlText -Text $_)</span>" }) -join ' ' } else { '<span class="quiet">None</span>' }
-            $cells += "<td class=`"reason`">$(ConvertTo-MtDexpoHtmlText -Text $item.Reason)</td><td>$(ConvertTo-MtDexpoHtmlText -Text $item.Fact.Rcd)</td><td>$signals</td>"
+            $signals = if ($item.Fact.Signals.Count -gt 0) { @($item.Fact.Signals | ForEach-Object { "<span class=`"signal`">$(ConvertTo-MtDexpoHtmlText -Text $_)</span>" }) -join ' ' } elseif (-not $item.Fact.DetailsRead) { '<span class="quiet">Not read</span>' } else { '<span class="quiet">None</span>' }
+            $cells += "<td class=`"reason`">$(ConvertTo-MtDexpoHtmlText -Text $item.Reason)</td><td>$(ConvertTo-MtDexpoHtmlText -Text $item.Fact.Rcd)</td><td>$(ConvertTo-MtDexpoHtmlText -Text $item.Fact.Rac)</td><td>$(ConvertTo-MtDexpoHtmlText -Text $item.Fact.InformationBarriersMode)</td><td>$signals</td>"
             $cells += "<td class=`"owner`">$(ConvertTo-MtDexpoHtmlText -Text $item.Fact.Owner)</td><td>$(ConvertTo-MtDexpoHtmlText -Text $item.Fact.Label)</td><td class=`"date`">$($item.Fact.LastChange)</td>"
         }
         "<tr>$($cells -join '')</tr>"
@@ -237,6 +252,6 @@ function Format-MtDexpoHiddenSite {
 
     $hidden = $Count - $Shown
     if ($hidden -le 0) { return '' }
-    $where = if ($FromOpenSite) { "The page ""Exposed sites"" of the report, which MP.DEXPO.1002 writes, lists them all. Without MP.DEXPO.1002 in the run, the report shows only these $Shown." } else { 'The page "Exposed sites" of the report lists them all.' }
+    $where = if ($FromOpenSite) { "If the run includes MP.DEXPO.1002 and produces a report, the page ""Exposed sites"" lists them all. Without MP.DEXPO.1002 in the run, the report shows only these $Shown." } else { 'If the run produces a report, the page "Exposed sites" lists them all.' }
     "`n`n**$hidden site$(if ($hidden -gt 1) { 's are' } else { ' is' }) not shown**: the table stops at $Shown. $where A report made with ``-RedactUserIdentity`` does not have this page, because Maester cannot replace the names in it: the whole list is in the report made without it.`n"
 }
